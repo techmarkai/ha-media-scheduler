@@ -112,6 +112,34 @@ nav button[aria-selected="true"]::after { transform:scaleX(1); }
 
 .wrap { padding:34px 34px 40px; max-width:1180px; margin:0 auto; }
 
+/* ── flagship: schedules hero, filters, library stats ──── */
+.hero { display:grid; grid-template-columns:1fr auto; gap:22px; align-items:center; margin-bottom:24px;
+  padding:26px 30px; border:1px solid var(--line); position:relative; overflow:hidden;
+  background:radial-gradient(600px 220px at 100% 0%, color-mix(in srgb,var(--brass) 16%,transparent), transparent 70%),
+    linear-gradient(162deg,var(--sheet-a),var(--sheet-b)); box-shadow:var(--shadow-sm); }
+.hero .eyebrow { font-size:10px; letter-spacing:.38em; text-transform:uppercase; color:var(--brass); }
+.hero h2 { margin:6px 0 4px; font-family:var(--display); font-weight:400; font-size:clamp(24px,3vw,34px); }
+.hero .meta { font-size:13px; color:var(--muted); display:flex; gap:16px; flex-wrap:wrap; }
+.hero .meta b { color:var(--cream); font-weight:500; }
+.hero .count { font-family:var(--display); font-size:clamp(30px,4vw,46px); color:var(--brass-lit); line-height:1; text-align:right; font-variant-numeric:tabular-nums; }
+.hero .count small { display:block; font-family:var(--body); font-size:10px; letter-spacing:.3em; text-transform:uppercase; color:var(--muted); margin-top:8px; }
+.hero .acts { grid-column:1 / -1; display:flex; gap:10px; }
+.filters { display:flex; gap:6px; margin-bottom:18px; flex-wrap:wrap; }
+.filters button { padding:7px 14px; border-radius:20px; border:1px solid var(--line-soft); background:var(--tint);
+  color:var(--muted); font-size:12px; letter-spacing:.08em; transition:all .25s; }
+.filters button[aria-pressed="true"] { border-color:var(--brass); color:var(--brass-lit); background:color-mix(in srgb,var(--brass) 12%,transparent); }
+.filters button span { opacity:.6; margin-left:6px; font-variant-numeric:tabular-nums; }
+.until { color:var(--brass); font-variant-numeric:tabular-nums; }
+.stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:14px; margin-bottom:20px; }
+.stat { border:1px solid var(--line-soft); padding:16px 18px; background:linear-gradient(170deg,var(--shelf-a),var(--shelf-b)); }
+.stat b { display:block; font-family:var(--display); font-weight:400; font-size:28px; color:var(--brass-lit); line-height:1.1; }
+.stat span { font-size:10px; letter-spacing:.26em; text-transform:uppercase; color:var(--muted); }
+.kind { font-size:9px; letter-spacing:.14em; text-transform:uppercase; padding:3px 7px; border:1px solid var(--line-soft); color:var(--muted); border-radius:2px; flex:none; }
+.kind.v { color:var(--brass); border-color:color-mix(in srgb,var(--brass) 40%,transparent); }
+.shelf.drop { border-color:var(--brass); box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--brass) 40%,transparent); }
+.dropnote { font-size:12px; color:var(--faint); text-align:center; padding:12px; border-top:1px dashed var(--line-soft); }
+@media (max-width:720px) { .hero { grid-template-columns:1fr; } .hero .count { text-align:left; } }
+
 /* ── player tab ───────────────────────────────────────── */
 .stage { display:grid; grid-template-columns:minmax(300px,420px) 1fr; gap:26px; align-items:start; }
 .deck { position:sticky; top:118px; border:1px solid var(--line); padding:22px;
@@ -425,6 +453,8 @@ class MediaSchedulerPanel extends HTMLElement {
     this._folders = [];
     this._root = "/media/media";
     this._allowed = [];
+    this._sf = "all";
+    this._libQ = "";
     this._pp = { player: "", sel: [], shuffle: false, repeat: "off", q: "", folder: "" };
     this._folder = "";
     this._pickerOpen = false;
@@ -863,6 +893,7 @@ class MediaSchedulerPanel extends HTMLElement {
   }
 
   _tickProgress() {
+    this.shadowRoot?.querySelectorAll("[data-until]").forEach((el) => { el.textContent = this._until(el.dataset.until); });
     const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
     const dbar = this.shadowRoot?.getElementById("dk-bar");
     const dst = this._deckId && this._hass?.states[this._deckId];
@@ -907,6 +938,29 @@ class MediaSchedulerPanel extends HTMLElement {
     });
   }
 
+  _until(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    if (!(ms > 0)) return "now";
+    const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+    if (d >= 2) return `in ${d} days`;
+    if (h >= 1) return `in ${h}h ${String(m % 60).padStart(2, "0")}m`;
+    if (m >= 1) return `in ${m} min`;
+    return `in ${Math.ceil(ms / 1000)}s`;
+  }
+
+  _base(path) { return path.slice(path.lastIndexOf("/") + 1); }
+
+  _isVideo(path) { return /\.(mp4|mkv|avi|mov|webm|m4v)$/i.test(path); }
+
+  async _runSchedule(s) {
+    try {
+      const res = await this._api("POST", "play", {
+        media_player: s.media_player, files: s.files, shuffle: s.shuffle, volume: s.volume, repeat: "off",
+      });
+      this._toast(`“${s.name}” playing now · ${res.queued} track${res.queued === 1 ? "" : "s"}`);
+    } catch (err) { this._toast(this._why(err, "Could not play"), true); }
+  }
+
   _schedulesView() {
     if (!this._schedules.length) {
       return `<div class="empty">
@@ -916,7 +970,33 @@ class MediaSchedulerPanel extends HTMLElement {
           <button class="btn gold" id="new2">New Schedule</button>
         </div>`;
     }
-    return `<div class="grid${this._animate ? " enter" : ""}">${this._schedules.map((s) => {
+    const nextUp = this._schedules.find((s) => s.enabled && s.next_run);
+    const counts = { all: this._schedules.length, active: this._schedules.filter((s) => s.enabled).length };
+    counts.paused = counts.all - counts.active;
+    const shown = this._schedules.filter((s) => this._sf === "all" || (this._sf === "active") === s.enabled);
+    const np = nextUp && this._hass.states[nextUp.media_player];
+    const hero = nextUp ? `
+      <section class="hero${this._animate ? " enter" : ""}">
+        <div>
+          <div class="eyebrow">Next up</div>
+          <h2>${esc(nextUp.name)}</h2>
+          <div class="meta">
+            <span>${esc(this._next(nextUp))}</span>
+            <span>On <b>${esc(np?.attributes.friendly_name || nextUp.media_player)}</b></span>
+            <span>${nextUp.files.length} track${nextUp.files.length === 1 ? "" : "s"}</span>
+            ${nextUp.volume != null ? `<span>Vol <b>${nextUp.volume}%</b></span>` : ""}
+          </div>
+        </div>
+        <div class="count"><span data-until="${esc(nextUp.next_run)}">${esc(this._until(nextUp.next_run))}</span><small>until it plays</small></div>
+        <div class="acts">
+          <button class="btn gold" data-run="${nextUp.id}">▶ Play now</button>
+          <button class="btn" data-edit="${nextUp.id}">Edit</button>
+        </div>
+      </section>` : "";
+    const filters = `<div class="filters" role="group" aria-label="Filter">
+      ${["all", "active", "paused"].map((k) => `<button data-sf="${k}" aria-pressed="${this._sf === k}">${k[0].toUpperCase() + k.slice(1)}<span>${counts[k]}</span></button>`).join("")}
+    </div>`;
+    return `${hero}${filters}<div class="grid${this._animate ? " enter" : ""}">${shown.length ? "" : `<div class="blank">No ${this._sf} schedules.</div>`}${shown.map((s) => {
       const st = this._hass.states[s.media_player];
       return `
       <article class="card${s.enabled ? " live" : " paused"}">
@@ -937,11 +1017,12 @@ class MediaSchedulerPanel extends HTMLElement {
         <div class="lines">
           <span>${esc(this._cadence(s))}</span>
           <span>On <b>${esc(st?.attributes.friendly_name || s.media_player)}</b></span>
-          <span>Next <b>${esc(this._next(s))}</b></span>
+          <span>Next <b>${esc(this._next(s))}</b>${s.enabled && s.next_run ? ` · <span class="until" data-until="${esc(s.next_run)}">${esc(this._until(s.next_run))}</span>` : ""}</span>
           ${s.start_date || s.end_date ? `<span>${esc(s.start_date || "—")} → ${esc(s.end_date || "—")}</span>` : ""}
         </div>
-        <ul class="tracks">${s.files.map((f) => `<li>${esc(f)}</li>`).join("")}</ul>
+        <ul class="tracks">${s.files.map((f) => `<li title="${esc(f)}">${esc(this._base(f))}</li>`).join("")}</ul>
         <div class="acts">
+          <button class="btn tiny gold" data-run="${s.id}" title="Play this schedule now">▶ Play</button>
           <button class="btn tiny" data-edit="${s.id}">Edit</button>
           <button class="btn tiny" data-toggle="${s.id}">${s.enabled ? "Pause" : "Resume"}</button>
           <button class="btn tiny peril" data-del="${s.id}">Delete</button>
@@ -951,6 +1032,9 @@ class MediaSchedulerPanel extends HTMLElement {
   }
 
   _wireSchedules(root) {
+    root.querySelectorAll("[data-sf]").forEach((b) => (b.onclick = () => { this._sf = b.dataset.sf; this._animate = true; this._render(); }));
+    root.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () =>
+      this._runSchedule(this._schedules.find((s) => s.id === b.dataset.run))));
     const add2 = root.querySelector("#new2");
     if (add2) add2.onclick = () => this._openEditor();
     root.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () =>
@@ -1010,25 +1094,39 @@ class MediaSchedulerPanel extends HTMLElement {
 
   // ── library ────────────────────────────────────────────
   _libraryView() {
-    const here = this._inFolder(this._folder);
+    const q = this._libQ.trim().toLowerCase();
+    const here = q ? this._files.filter((f) => f.path.toLowerCase().includes(q)) : this._inFolder(this._folder);
+    const total = this._files.reduce((n, f) => n + (f.size || 0), 0);
+    const videos = this._files.filter((f) => this._isVideo(f.path)).length;
     return `
+      <div class="stats${this._animate ? " enter" : ""}">
+        <div class="stat"><b>${this._files.length}</b><span>Tracks</span></div>
+        <div class="stat"><b>${Math.max(0, this._folders.length - 1)}</b><span>Folders</span></div>
+        <div class="stat"><b>${kb(total)}</b><span>On disk</span></div>
+        <div class="stat"><b>${this._files.length - videos}<small style="font-size:15px;color:var(--muted)"> / ${videos}</small></b><span>Audio / video</span></div>
+      </div>
       <div class="libtop">
+        <input type="search" id="lib-q" placeholder="Search the library…" value="${esc(this._libQ)}" style="flex:1;min-width:200px">
         ${this._pickerHtml(this._folder)}
         <button class="btn" id="mkdir">New Folder</button>
         ${this._folder ? `<button class="btn peril" id="rmdir">Delete Folder</button>` : ""}
       </div>
       ${this._busy ? `<div class="warn">${esc(this._busy)}<div class="bar-progress"><i></i></div></div>` : ""}
       <div class="shelf${this._animate ? " enter" : ""}">
-        <div class="head"><span>${esc(this._folder || this._root)}</span><span style="flex:0">${here.length} file${here.length === 1 ? "" : "s"}</span></div>
+        <div class="head"><span>${q ? `Results for “${esc(this._libQ)}”` : esc(this._folder || this._root)}</span><span style="flex:0;white-space:nowrap">${here.length} file${here.length === 1 ? "" : "s"}</span></div>
         ${here.length
           ? here.map((f, i) => `
             <div class="row">
               <span class="idx">${String(i + 1).padStart(2, "0")}</span>
-              <span class="nm">${esc(f.name)}</span>
+              <span class="kind${this._isVideo(f.path) ? " v" : ""}">${this._isVideo(f.path) ? "Video" : "Audio"}</span>
+              <span class="nm" title="${esc(f.path)}">${esc(f.name)}</span>
+              ${q && f.path.includes("/") ? `<span class="fold">${esc(f.path.slice(0, f.path.lastIndexOf("/")))}</span>` : ""}
               <span class="sz">${kb(f.size)}</span>
+              <button class="go" data-lplay="${esc(f.path)}" title="Play now" aria-label="Play ${esc(f.name)} now">▶</button>
               <button class="btn tiny peril kill" data-rm="${esc(f.path)}">Delete</button>
             </div>`).join("")
-          : `<div class="blank">This folder holds no media yet.</div>`}
+          : `<div class="blank">${q ? "Nothing matches." : "This folder holds no media yet."}</div>`}
+        <div class="dropnote">Drop audio or video files here to upload into ${esc(this._folder || this._root)}</div>
       </div>`;
   }
 
@@ -1041,6 +1139,25 @@ class MediaSchedulerPanel extends HTMLElement {
     const rm = root.querySelector("#rmdir");
     if (rm) rm.onclick = () => this._deletePath(this._folder, "folder");
     root.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => this._deletePath(b.dataset.rm, "file")));
+    const lq = root.querySelector("#lib-q");
+    lq.oninput = () => {
+      this._libQ = lq.value;
+      clearTimeout(this._qTimer);
+      this._qTimer = setTimeout(() => {
+        this._render();
+        const box = this.shadowRoot.getElementById("lib-q");
+        box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+      }, 220);
+    };
+    root.querySelectorAll("[data-lplay]").forEach((b) => (b.onclick = () => this._playNow([b.dataset.lplay], "replace")));
+    const shelf = root.querySelector(".shelf");
+    shelf.ondragover = (e) => { e.preventDefault(); shelf.classList.add("drop"); };
+    shelf.ondragleave = (e) => { if (!shelf.contains(e.relatedTarget)) shelf.classList.remove("drop"); };
+    shelf.ondrop = (e) => {
+      e.preventDefault(); shelf.classList.remove("drop");
+      const files = [...(e.dataTransfer?.files || [])];
+      if (files.length) this._upload(files);
+    };
   }
 
   async _newFolder() {
