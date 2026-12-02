@@ -9,5 +9,20 @@
     "abort": {
       "already_configured": "Media Scheduler is already set up."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Media folder",
+        "description": "Folder that schedules play from and the panel manages. Pick local disk (/media/...) or an Additional/Network storage share added in Settings \u2192 System \u2192 Storage with usage **Media** (it appears as /media/<name>). It must be inside one of: {dirs}. Existing schedules keep their file paths relative to the folder, so re-check them after a change.",
+        "data": {
+          "media_root": "Folder"
+        }
+      }
+    },
+    "error": {
+      "not_a_folder": "That folder does not exist.",
+      "outside_media": "Players can only reach files inside Home Assistant's media folders ({dirs})."
+    }
   }
 }

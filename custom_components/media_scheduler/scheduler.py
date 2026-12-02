@@ -51,7 +51,7 @@ def validate(data: dict) -> dict:
         raise ValueError("Pick at least one media file")
     files = [str(f) for f in files]
     for f in files:
-        resolve_media(f)  # raises if outside /media/media
+        resolve_media(f)  # raises if outside the media folder
 
     recurrence = data.get("recurrence")
     if recurrence not in VALID_RECURRENCE:

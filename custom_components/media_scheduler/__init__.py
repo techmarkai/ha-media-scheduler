@@ -1,4 +1,4 @@
-"""Media Scheduler - web UI for scheduling playback of files in /media/media."""
+"""Media Scheduler - web UI for scheduling playback of files in a media folder."""
 from __future__ import annotations
 
 import logging
@@ -12,7 +12,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN
+from .const import CONF_MEDIA_ROOT, DOMAIN, MEDIA_ROOT
+from . import media
 from .media import (
     CHUNK,
     MAX_UPLOAD_BYTES,
@@ -45,6 +46,16 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    root = entry.options.get(CONF_MEDIA_ROOT, MEDIA_ROOT)
+    uri = media.source_uri_for(hass.config.media_dirs, root)
+    if uri is None:
+        _LOGGER.error("%s is not inside a media folder %s; using %s",
+                      root, hass.config.media_dirs, MEDIA_ROOT)
+        root, uri = MEDIA_ROOT, media.source_uri_for(hass.config.media_dirs, MEDIA_ROOT)
+    # ponytail: module-level root, fine for a single-instance integration
+    media.configure(root, uri or media.SOURCE_URI)
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+
     manager = ScheduleManager(hass)
     await manager.async_load()
     hass.data[DOMAIN] = manager
@@ -88,6 +99,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_remove_panel(hass, "media-scheduler")
     manager = hass.data.pop(DOMAIN, None)
@@ -110,7 +125,7 @@ def _schedules_using(hass: HomeAssistant, rel: str, kind: str) -> list[str]:
 
 
 class MediaFilesView(HomeAssistantView):
-    """GET the files and folders available in /media/media."""
+    """GET the files and folders available in the media folder."""
 
     url = "/api/media_scheduler/files"
     name = "api:media_scheduler:files"
@@ -119,11 +134,11 @@ class MediaFilesView(HomeAssistantView):
         hass = request.app["hass"]
         files = await hass.async_add_executor_job(list_media_files)
         folders = await hass.async_add_executor_job(list_folders)
-        return self.json({"files": files, "folders": folders})
+        return self.json({"files": files, "folders": folders, "root": media.MEDIA_ROOT})
 
 
 class MediaFolderView(HomeAssistantView):
-    """Create a folder inside /media/media."""
+    """Create a folder inside the media folder."""
 
     url = "/api/media_scheduler/media/folder"
     name = "api:media_scheduler:media:folder"
@@ -143,7 +158,7 @@ class MediaFolderView(HomeAssistantView):
 
 
 class MediaUploadView(HomeAssistantView):
-    """Upload a media file into a folder under /media/media."""
+    """Upload a media file into a folder under the media folder."""
 
     url = "/api/media_scheduler/media/upload"
     name = "api:media_scheduler:media:upload"
@@ -206,7 +221,7 @@ class MediaUploadView(HomeAssistantView):
 
 
 class MediaDeleteView(HomeAssistantView):
-    """Delete a file, or a folder and its contents, under /media/media."""
+    """Delete a file, or a folder and its contents, under the media folder."""
 
     url = "/api/media_scheduler/media/delete"
     name = "api:media_scheduler:media:delete"

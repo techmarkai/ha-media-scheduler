@@ -1,7 +1,7 @@
 """Everything that touches the filesystem under MEDIA_ROOT.
 
 Every read, write and delete goes through `safe_path`, so confinement to
-/media/media is enforced in exactly one place.
+the configured root is enforced in exactly one place.
 """
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ import os
 import shutil
 
 from .const import AUDIO_EXT, MEDIA_EXT, MEDIA_ROOT, MEDIA_SOURCE_PREFIX
+
+# Set from the config entry by configure(); defaults keep the original layout.
+SOURCE_URI = "media-source://media_source/local/%s" % MEDIA_SOURCE_PREFIX
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,6 +24,44 @@ BAD_NAME_CHARS = set('\\/:*?"<>|\x00')
 
 class MediaError(ValueError):
     """Anything the user can fix: bad name, outside the root, already exists."""
+
+
+def configure(root: str, source_uri: str) -> None:
+    global MEDIA_ROOT, SOURCE_URI
+    MEDIA_ROOT, SOURCE_URI = root, source_uri
+
+
+def source_uri_for(media_dirs: dict[str, str], path: str) -> str | None:
+    """media-source URI base for `path`, or None if no media dir contains it.
+
+    Files outside HA's media_dirs can't be served to a player, so a root must
+    sit inside one: /media (local disk and "media" network mounts) by default.
+    """
+    path = os.path.normpath(path)
+    for source_id, base in media_dirs.items():
+        base = os.path.normpath(base)
+        if path == base or path.startswith(base + os.sep):
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            uri = "media-source://media_source/%s" % source_id
+            return uri if rel == "." else "%s/%s" % (uri, rel)
+    return None
+
+
+def candidate_roots(media_dirs: dict[str, str], depth: int = 2) -> list[str]:
+    """Folders under each media dir, `depth` levels deep, for the options picker."""
+    out: list[str] = []
+    for base in media_dirs.values():
+        if not os.path.isdir(base):
+            continue
+        out.append(os.path.normpath(base))
+        start = base.rstrip(os.sep).count(os.sep)
+        for dirpath, dirnames, _files in os.walk(base):
+            dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+            if dirpath.rstrip(os.sep).count(os.sep) - start >= depth:
+                dirnames[:] = []
+            if dirpath != base:
+                out.append(os.path.normpath(dirpath))
+    return sorted(set(out), key=str.lower)
 
 
 def _root() -> str:
@@ -92,7 +133,7 @@ def list_media_files() -> list[dict]:
 def list_folders() -> list[dict]:
     """Folders under MEDIA_ROOT, root first, each with its playable-file count."""
     root = _root()
-    out = [{"path": "", "name": "/media/media", "depth": 0, "files": 0}]
+    out = [{"path": "", "name": MEDIA_ROOT, "depth": 0, "files": 0}]
     if not os.path.isdir(root):
         return out
     for dirpath, dirnames, filenames in os.walk(root):
@@ -115,7 +156,7 @@ def resolve_media(rel: str) -> str:
         raise MediaError("Not a media file: %s" % rel)
     if not os.path.isfile(full):
         raise MediaError("Media file not found: %s" % rel)
-    return "media-source://media_source/local/%s/%s" % (MEDIA_SOURCE_PREFIX, rel_of(full))
+    return "%s/%s" % (SOURCE_URI, rel_of(full))
 
 
 def media_type(rel: str) -> str:

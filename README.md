@@ -1,7 +1,7 @@
 # Media Scheduler
 
 Sidebar panel for Home Assistant that creates, views and deletes media playback
-schedules. Files come **only** from `/media/media`.
+schedules. Files come **only** from one media folder (default `/media/media`). Change it in Settings → Devices & services → Media Scheduler → Configure: pick a local-disk folder or a Network storage share (usage *Media*, appears as `/media/<name>`).
 
 The timers live in the HA backend (`async_track_point_in_time`), so schedules
 fire whether or not a browser, dashboard or app is open, and are re-armed from

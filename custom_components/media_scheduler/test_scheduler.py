@@ -201,6 +201,24 @@ def test_next_run():
     assert scheduler.next_run({**daily, "start_date": "2026-12-01"}, now) == datetime(2026, 12, 1, 8, 0, tzinfo=UTC)
 
 
+def test_configurable_root(tmp):
+    base = os.path.join(tmp, "mdirs")
+    nas = os.path.join(base, "nas", "music")
+    os.makedirs(nas)
+    os.makedirs(os.path.join(base, ".hidden"))
+    dirs = {"local": base}
+    assert media.source_uri_for(dirs, base) == "media-source://media_source/local"
+    assert media.source_uri_for(dirs, nas) == "media-source://media_source/local/nas/music"
+    assert media.source_uri_for(dirs, base + "x") is None  # prefix, not a child
+    assert media.source_uri_for(dirs, tmp) is None
+    roots = media.candidate_roots(dirs)
+    assert os.path.normpath(nas) in roots and not any(".hidden" in r for r in roots), roots
+    open(os.path.join(nas, "a.mp3"), "w").close()
+    media.configure(nas, media.source_uri_for(dirs, nas))
+    assert media.resolve_media("a.mp3") == "media-source://media_source/local/nas/music/a.mp3"
+    assert media.list_folders()[0]["name"] == nas
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "media")
@@ -210,4 +228,5 @@ if __name__ == "__main__":
         test_validate()
         test_build_queue()
         test_next_run()
+        test_configurable_root(tmp)
     print("all checks passed")

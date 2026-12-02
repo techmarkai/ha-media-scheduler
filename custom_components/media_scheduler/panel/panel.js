@@ -336,6 +336,7 @@ class MediaSchedulerPanel extends HTMLElement {
     this._schedules = [];
     this._files = [];
     this._folders = [];
+    this._root = "/media/media";
     this._folder = "";
     this._pickerOpen = false;
     this._draft = null;
@@ -396,6 +397,7 @@ class MediaSchedulerPanel extends HTMLElement {
       this._schedules = schedules;
       this._files = media.files;
       this._folders = media.folders;
+      this._root = media.root;
       if (!this._folders.some((f) => f.path === this._folder)) this._folder = "";
       this._animate = animate;
       this._render();
@@ -578,13 +580,13 @@ class MediaSchedulerPanel extends HTMLElement {
       <div class="picker${this._pickerOpen ? " open" : ""}" id="${id}">
         <button type="button" class="face" data-toggle-picker>
           <span class="ic">▤</span>
-          <span class="nm">${esc(cur ? (cur.path || "/media/media") : "/media/media")}</span>
+          <span class="nm">${esc(cur ? (cur.path || this._root) : this._root)}</span>
           <span class="ct">${cur ? cur.files : 0} file${cur && cur.files === 1 ? "" : "s"}</span>
           <span class="cv">▾</span>
         </button>
         ${this._pickerOpen ? `<div class="menu">${this._folders.map((f) => `
           <button type="button" data-folder="${esc(f.path)}" aria-current="${f.path === current}">
-            <span class="lbl" style="padding-left:${f.depth * 14}px">${esc(f.path ? f.name : "/media/media")}</span>
+            <span class="lbl" style="padding-left:${f.depth * 14}px">${esc(f.path ? f.name : this._root)}</span>
             <span class="n">${f.files}</span>
           </button>`).join("")}</div>` : ""}
       </div>`;
@@ -611,7 +613,7 @@ class MediaSchedulerPanel extends HTMLElement {
       </div>
       ${this._busy ? `<div class="warn">${esc(this._busy)}<div class="bar-progress"><i></i></div></div>` : ""}
       <div class="shelf${this._animate ? " enter" : ""}">
-        <div class="head"><span>${esc(this._folder || "/media/media")}</span><span style="flex:0">${here.length} file${here.length === 1 ? "" : "s"}</span></div>
+        <div class="head"><span>${esc(this._folder || this._root)}</span><span style="flex:0">${here.length} file${here.length === 1 ? "" : "s"}</span></div>
         ${here.length
           ? here.map((f, i) => `
             <div class="row">
@@ -637,7 +639,7 @@ class MediaSchedulerPanel extends HTMLElement {
 
   async _newFolder() {
     const name = await this._prompt({
-      eyebrow: "New folder", title: `Inside ${this._folder || "/media/media"}`,
+      eyebrow: "New folder", title: `Inside ${this._folder || this._root}`,
       label: "Folder name", placeholder: "Quran", action: "Create folder",
     });
     if (!name) return;
@@ -658,7 +660,7 @@ class MediaSchedulerPanel extends HTMLElement {
   }
 
   async _upload(files) {
-    const dest = this._folder || "/media/media";
+    const dest = this._folder || this._root;
     let done = 0;
     for (const file of files) {
       this._busy = `Uploading ${file.name} (${done + 1} of ${files.length}) to ${dest}…`;

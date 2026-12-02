@@ -2,7 +2,10 @@ DOMAIN = "media_scheduler"
 STORAGE_KEY = "media_scheduler.schedules"
 STORAGE_VERSION = 1
 
-# Media files may ONLY come from here. Everything else is rejected.
+CONF_MEDIA_ROOT = "media_root"
+
+# Default folder; changeable in the integration options. Files may ONLY come
+# from the configured folder. Everything else is rejected.
 MEDIA_ROOT = "/media/media"
 # Path of MEDIA_ROOT relative to HA's "local" media source root (/media).
 MEDIA_SOURCE_PREFIX = "media"
