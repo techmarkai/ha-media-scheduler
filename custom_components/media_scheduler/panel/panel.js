@@ -137,6 +137,13 @@ nav button[aria-selected="true"]::after { transform:scaleX(1); }
 .kind { font-size:9px; letter-spacing:.14em; text-transform:uppercase; padding:3px 7px; border:1px solid var(--line-soft); color:var(--muted); border-radius:2px; flex:none; }
 .kind.v { color:var(--brass); border-color:color-mix(in srgb,var(--brass) 40%,transparent); }
 .shelf.drop { border-color:var(--brass); box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--brass) 40%,transparent); }
+.tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
+.tile { text-align:left; padding:16px 18px; border:1px solid var(--line-soft); color:var(--cream);
+  background:linear-gradient(170deg,var(--shelf-a),var(--shelf-b)); transition:all .25s; display:flex; flex-direction:column; gap:6px; }
+.tile:hover { border-color:var(--brass); transform:translateY(-2px); }
+.tile .ic { color:var(--brass); font-size:18px; }
+.tile .nm { font-family:var(--display); font-size:17px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tile .ct { font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:var(--muted); }
 .dropnote { font-size:12px; color:var(--faint); text-align:center; padding:12px; border-top:1px dashed var(--line-soft); }
 @media (max-width:720px) { .hero { grid-template-columns:1fr; } .hero .count { text-align:left; } }
 
@@ -992,7 +999,12 @@ class MediaSchedulerPanel extends HTMLElement {
           <button class="btn gold" data-run="${nextUp.id}">▶ Play now</button>
           <button class="btn" data-edit="${nextUp.id}">Edit</button>
         </div>
-      </section>` : "";
+      </section>` : `
+      <section class="hero${this._animate ? " enter" : ""}">
+        <div><div class="eyebrow">Next up</div><h2>Nothing coming up</h2>
+          <div class="meta"><span>No active schedule has a future run. Resume one, or create a new schedule.</span></div></div>
+        <div class="acts"><button class="btn gold" id="new3">New schedule</button></div>
+      </section>`;
     const filters = `<div class="filters" role="group" aria-label="Filter">
       ${["all", "active", "paused"].map((k) => `<button data-sf="${k}" aria-pressed="${this._sf === k}">${k[0].toUpperCase() + k.slice(1)}<span>${counts[k]}</span></button>`).join("")}
     </div>`;
@@ -1035,6 +1047,8 @@ class MediaSchedulerPanel extends HTMLElement {
     root.querySelectorAll("[data-sf]").forEach((b) => (b.onclick = () => { this._sf = b.dataset.sf; this._animate = true; this._render(); }));
     root.querySelectorAll("[data-run]").forEach((b) => (b.onclick = () =>
       this._runSchedule(this._schedules.find((s) => s.id === b.dataset.run))));
+    const add3 = root.querySelector("#new3");
+    if (add3) add3.onclick = () => this._openEditor();
     const add2 = root.querySelector("#new2");
     if (add2) add2.onclick = () => this._openEditor();
     root.querySelectorAll("[data-edit]").forEach((b) => (b.onclick = () =>
@@ -1112,6 +1126,14 @@ class MediaSchedulerPanel extends HTMLElement {
         ${this._folder ? `<button class="btn peril" id="rmdir">Delete Folder</button>` : ""}
       </div>
       ${this._busy ? `<div class="warn">${esc(this._busy)}<div class="bar-progress"><i></i></div></div>` : ""}
+      ${q ? "" : (() => {
+        const kids = this._folders.filter((f) => f.path && f.path.slice(0, Math.max(0, f.path.lastIndexOf("/"))) === this._folder);
+        const total = (path) => this._files.filter((x) => x.path.startsWith(path + "/")).length;
+        const up = this._folder ? `<button class="tile" data-tile="${esc(this._folder.includes("/") ? this._folder.slice(0, this._folder.lastIndexOf("/")) : "")}"><span class="ic">↰</span><span class="nm">Back</span><span class="ct">Up one level</span></button>` : "";
+        return kids.length || up ? `<div class="tiles">${up}${kids.map((f) => `
+          <button class="tile" data-tile="${esc(f.path)}"><span class="ic">▤</span><span class="nm">${esc(f.name)}</span>
+            <span class="ct">${total(f.path)} track${total(f.path) === 1 ? "" : "s"}</span></button>`).join("")}</div>` : "";
+      })()}
       <div class="shelf${this._animate ? " enter" : ""}">
         <div class="head"><span>${q ? `Results for “${esc(this._libQ)}”` : esc(this._folder || this._root)}</span><span style="flex:0;white-space:nowrap">${here.length} file${here.length === 1 ? "" : "s"}</span></div>
         ${here.length
@@ -1125,7 +1147,7 @@ class MediaSchedulerPanel extends HTMLElement {
               <button class="go" data-lplay="${esc(f.path)}" title="Play now" aria-label="Play ${esc(f.name)} now">▶</button>
               <button class="btn tiny peril kill" data-rm="${esc(f.path)}">Delete</button>
             </div>`).join("")
-          : `<div class="blank">${q ? "Nothing matches." : "This folder holds no media yet."}</div>`}
+          : `<div class="blank">${q ? "Nothing matches." : this._folder ? "This folder holds no media yet." : "No loose files here — open a folder above."}</div>`}
         <div class="dropnote">Drop audio or video files here to upload into ${esc(this._folder || this._root)}</div>
       </div>`;
   }
@@ -1139,6 +1161,7 @@ class MediaSchedulerPanel extends HTMLElement {
     const rm = root.querySelector("#rmdir");
     if (rm) rm.onclick = () => this._deletePath(this._folder, "folder");
     root.querySelectorAll("[data-rm]").forEach((b) => (b.onclick = () => this._deletePath(b.dataset.rm, "file")));
+    root.querySelectorAll("[data-tile]").forEach((b) => (b.onclick = () => { this._folder = b.dataset.tile; this._animate = true; this._render(); }));
     const lq = root.querySelector("#lib-q");
     lq.oninput = () => {
       this._libQ = lq.value;
