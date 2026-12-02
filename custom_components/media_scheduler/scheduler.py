@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 from .const import (
     FEATURE_MEDIA_ENQUEUE,
     FEATURE_REPEAT_SET,
+    FEATURE_SHUFFLE_SET,
     MAX_EXPANDED_PASSES,
     STORAGE_KEY,
     STORAGE_VERSION,
@@ -24,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 
 VALID_RECURRENCE = {"once", "daily", "weekly"}
 VALID_REPEAT = {"once", "count", "forever"}
+VALID_PLAYER_REPEAT = {"off", "all", "one"}
 MAX_REPEAT_COUNT = 100
 
 
@@ -104,17 +106,7 @@ def validate(data: dict) -> dict:
     if start_date and end_date and _parse_date(str(end_date)) < _parse_date(str(start_date)):
         raise ValueError("End date must be on or after start date")
 
-    # Optional per-schedule volume, 0-100; None leaves the player as it is.
-    volume = data.get("volume")
-    if volume in (None, ""):
-        volume = None
-    else:
-        try:
-            volume = int(volume)
-        except (TypeError, ValueError):
-            raise ValueError("Volume must be a whole number") from None
-        if not 0 <= volume <= 100:
-            raise ValueError("Volume must be between 0 and 100")
+    volume = validate_volume(data.get("volume"))
 
     return {
         "id": str(data.get("id") or uuid.uuid4().hex[:12]),
@@ -134,6 +126,19 @@ def validate(data: dict) -> dict:
         "start_date": str(start_date) if start_date else None,
         "end_date": str(end_date) if end_date else None,
     }
+
+
+def validate_volume(volume) -> int | None:
+    """Optional volume, 0-100; None leaves the player as it is."""
+    if volume in (None, ""):
+        return None
+    try:
+        volume = int(volume)
+    except (TypeError, ValueError):
+        raise ValueError("Volume must be a whole number") from None
+    if not 0 <= volume <= 100:
+        raise ValueError("Volume must be between 0 and 100")
+    return volume
 
 
 def next_run(schedule: dict, after: datetime) -> datetime | None:
@@ -178,6 +183,12 @@ class ScheduleManager:
         self._store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self.schedules: dict[str, dict] = {}
         self._unsub: dict[str, object] = {}
+        # Players chosen in the integration options; empty means any player.
+        self.allowed: list[str] = []
+
+    def check_player(self, player: str) -> None:
+        if self.allowed and player not in self.allowed:
+            raise ValueError("%s is not an allowed player (Configure the integration to add it)" % player)
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -200,6 +211,7 @@ class ScheduleManager:
 
     async def async_upsert(self, data: dict) -> dict:
         schedule = validate(data)
+        self.check_player(schedule["media_player"])
         self.schedules[schedule["id"]] = schedule
         await self._async_save()
         self._arm(schedule["id"])
@@ -283,8 +295,53 @@ class ScheduleManager:
 
     async def _async_play(self, schedule_id: str) -> None:
         schedule = self.schedules.get(schedule_id)
-        if not schedule:
-            return
+        if schedule:
+            await self.async_play(schedule)
+
+    async def async_play_now(self, data: dict) -> int:
+        """Play files on a player right away (the panel's Player tab)."""
+        player = str(data.get("media_player") or "").strip()
+        if not player.startswith("media_player.") or self.hass.states.get(player) is None:
+            raise ValueError("Pick a media player")
+        self.check_player(player)
+        files = data.get("files") or []
+        if not isinstance(files, list) or not files:
+            raise ValueError("Pick at least one media file")
+        files = [str(f) for f in files]
+        for f in files:
+            resolve_media(f)
+        repeat = data.get("repeat") or "off"
+        if repeat not in VALID_PLAYER_REPEAT:
+            raise ValueError("Repeat must be off, all or one")
+        volume = validate_volume(data.get("volume"))
+        enqueue = "add" if data.get("mode") == "add" else "replace"
+
+        features = self._features(player)
+        shuffle = bool(data.get("shuffle"))
+        # A player that shuffles itself keeps its Shuffle button in step;
+        # otherwise the queue is shuffled here.
+        player_shuffles = enqueue == "replace" and bool(features & FEATURE_SHUFFLE_SET)
+        if player_shuffles:
+            await self._quiet_call("shuffle_set", {"entity_id": player, "shuffle": shuffle})
+        played = await self.async_play(
+            {"name": "Play now", "media_player": player, "files": files,
+             "shuffle": shuffle and not player_shuffles, "repeat": "once", "volume": volume},
+            first_enqueue=enqueue,
+        )
+        if not played:
+            raise ValueError("Nothing could be played")
+        if enqueue == "replace" and features & FEATURE_REPEAT_SET:
+            await self._quiet_call("repeat_set", {"entity_id": player, "repeat": repeat})
+        return played
+
+    async def _quiet_call(self, service: str, data: dict) -> None:
+        try:
+            await self.hass.services.async_call("media_player", service, data, blocking=True)
+        except Exception:  # noqa: BLE001 - optional player feature
+            _LOGGER.warning("%s failed on %s", service, data.get("entity_id"))
+
+    async def async_play(self, schedule: dict, first_enqueue: str = "replace") -> int:
+        """Queue a schedule's files on its player. Returns how many were queued."""
         player = schedule["media_player"]
         features = self._features(player)
         queue, use_player_repeat = self.build_queue(schedule, features)
@@ -331,7 +388,7 @@ class ScheduleManager:
                         "entity_id": player,
                         "media_content_id": uri,
                         "media_content_type": media_type(rel),
-                        "enqueue": "replace" if played == 0 else "add",
+                        "enqueue": first_enqueue if played == 0 else "add",
                     },
                     blocking=True,
                 )
@@ -342,7 +399,7 @@ class ScheduleManager:
 
         if not played:
             _LOGGER.error("Schedule %s: nothing playable", schedule["name"])
-            return
+            return 0
         _LOGGER.info(
             "Schedule %s queued %d item(s) on %s (repeat=%s, shuffle=%s)",
             schedule["name"], played, player, schedule.get("repeat"), schedule.get("shuffle"),
@@ -354,7 +411,7 @@ class ScheduleManager:
                 now.date(), _parse_time(schedule["end_time"]), tzinfo=now.tzinfo
             )
             if stop_at <= now:
-                return
+                return played
             restore_repeat = use_player_repeat
 
             async def _do_stop() -> None:
@@ -371,3 +428,4 @@ class ScheduleManager:
                 self.hass.async_create_task(_do_stop())
 
             async_track_point_in_time(self.hass, _stop, stop_at)
+        return played

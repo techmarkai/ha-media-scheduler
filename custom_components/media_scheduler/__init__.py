@@ -12,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_MEDIA_ROOT, DOMAIN, MEDIA_ROOT
+from .const import CONF_MEDIA_ROOT, CONF_PLAYERS, DOMAIN, MEDIA_ROOT
 from . import media
 from .media import (
     CHUNK,
@@ -57,6 +57,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     manager = ScheduleManager(hass)
+    manager.allowed = list(entry.options.get(CONF_PLAYERS, []))
     await manager.async_load()
     hass.data[DOMAIN] = manager
 
@@ -70,7 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data.get(f"{DOMAIN}_http"):
         hass.data[f"{DOMAIN}_http"] = True
         for view in (MediaFilesView, MediaFolderView, MediaUploadView,
-                     MediaDeleteView, SchedulesView, ScheduleView):
+                     MediaDeleteView, SchedulesView, ScheduleView, PlayView):
             hass.http.register_view(view)
         await hass.http.async_register_static_paths(
             [StaticPathConfig(PANEL_URL, panel_dir, cache_headers=False)]
@@ -134,7 +135,10 @@ class MediaFilesView(HomeAssistantView):
         hass = request.app["hass"]
         files = await hass.async_add_executor_job(list_media_files)
         folders = await hass.async_add_executor_job(list_folders)
-        return self.json({"files": files, "folders": folders, "root": media.MEDIA_ROOT})
+        return self.json({
+            "files": files, "folders": folders, "root": media.MEDIA_ROOT,
+            "players": hass.data[DOMAIN].allowed,
+        })
 
 
 class MediaFolderView(HomeAssistantView):
@@ -252,6 +256,22 @@ class MediaDeleteView(HomeAssistantView):
         except OSError as err:
             return self.json({"error": "Could not delete: %s" % err}, status_code=400)
         return self.json({"deleted": True, **info})
+
+
+class PlayView(HomeAssistantView):
+    """Play files on a player now (Player tab)."""
+
+    url = "/api/media_scheduler/play"
+    name = "api:media_scheduler:play"
+
+    async def post(self, request):
+        manager = request.app["hass"].data[DOMAIN]
+        try:
+            data = await request.json()
+            played = await manager.async_play_now(data)
+        except ValueError as err:
+            return self.json({"error": str(err)}, status_code=400)
+        return self.json({"queued": played})
 
 
 class SchedulesView(HomeAssistantView):

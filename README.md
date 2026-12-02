@@ -33,6 +33,9 @@ Requires HA's `media_source` to serve `/media` as `local` (the default when a
 
 ## What the UI does
 
+- **Player tab** — play media right now: pick a player from the allowed list, search or browse the library, press ▶ on a track or tick several and *Play selection* / *Add to queue*. Big now-playing deck with artwork, seek, shuffle, previous / play-pause / stop / next, repeat (off / all / one), mute and volume.
+- **Allowed players** — Settings → Devices & services → Media Scheduler → **Configure** → *Allowed players*. Only those appear in the panel and can be played to (empty = every media player).
+
 - **Play bar** — pinned at the bottom: current track, progress (click to seek), previous / play-pause / stop / next, mute and volume, for the players your schedules use.
 - **Per-schedule volume** — each schedule can set the player's volume (0–100%) right before it starts, or leave it as is.
 

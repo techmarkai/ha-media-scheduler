@@ -6,12 +6,14 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
 )
 
-from .const import CONF_MEDIA_ROOT, DOMAIN, MEDIA_ROOT
+from .const import CONF_MEDIA_ROOT, CONF_PLAYERS, DOMAIN, MEDIA_ROOT
 from .media import candidate_roots, source_uri_for
 
 
@@ -51,10 +53,13 @@ class MediaSchedulerOptionsFlow(OptionsFlow):
             elif source_uri_for(media_dirs, root) is None:
                 errors[CONF_MEDIA_ROOT] = "outside_media"
             else:
-                return self.async_create_entry(data={CONF_MEDIA_ROOT: root})
+                return self.async_create_entry(
+                    data={CONF_MEDIA_ROOT: root, CONF_PLAYERS: user_input.get(CONF_PLAYERS, [])}
+                )
 
         choices = await self.hass.async_add_executor_job(candidate_roots, media_dirs)
         current = self.config_entry.options.get(CONF_MEDIA_ROOT, MEDIA_ROOT)
+        players = self.config_entry.options.get(CONF_PLAYERS, [])
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema(
@@ -65,7 +70,10 @@ class MediaSchedulerOptionsFlow(OptionsFlow):
                             custom_value=True,
                             mode=SelectSelectorMode.DROPDOWN,
                         )
-                    )
+                    ),
+                    vol.Optional(CONF_PLAYERS, default=players): EntitySelector(
+                        EntitySelectorConfig(domain="media_player", multiple=True)
+                    ),
                 }
             ),
             description_placeholders={"dirs": ", ".join(media_dirs.values())},

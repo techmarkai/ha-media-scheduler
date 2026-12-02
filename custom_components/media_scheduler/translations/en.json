@@ -14,9 +14,14 @@
     "step": {
       "init": {
         "title": "Media folder",
-        "description": "Folder that schedules play from and the panel manages. Pick local disk (/media/...) or an Additional/Network storage share added in Settings \u2192 System \u2192 Storage with usage **Media** (it appears as /media/<name>). It must be inside one of: {dirs}. Existing schedules keep their file paths relative to the folder, so re-check them after a change.",
+        "description": "Folder that schedules play from and the panel manages. Pick local disk (/media/...) or an Additional/Network storage share added in Settings → System → Storage with usage **Media** (it appears as /media/<name>). It must be inside one of: {dirs}. Existing schedules keep their file paths relative to the folder, so re-check them after a change.",
         "data": {
-          "media_root": "Folder"
+          "media_root": "Folder",
+          "players": "Allowed players"
+        },
+        "data_description": {
+          "media_root": "Folder schedules play from and the panel manages.",
+          "players": "Only these players appear in the panel (Player tab and schedules) and can be played to. Leave empty to allow every media player."
         }
       }
     },

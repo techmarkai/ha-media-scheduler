@@ -10,7 +10,8 @@ const GRAIN =
   );
 
 // MediaPlayerEntityFeature bits the play bar uses.
-const F = { PAUSE: 1, SEEK: 2, VOLUME: 4, MUTE: 8, PREV: 16, NEXT: 32, STOP: 4096, PLAY: 16384 };
+const F = { PAUSE: 1, SEEK: 2, VOLUME: 4, MUTE: 8, PREV: 16, NEXT: 32, STOP: 4096, PLAY: 16384,
+  SHUFFLE: 32768, REPEAT: 262144 };
 
 const CSS = `
 /* Obsidian & brass by night, parchment & bronze by day. The palette is one
@@ -110,6 +111,52 @@ nav button[aria-selected="true"]::after { transform:scaleX(1); }
 .rule { height:1px; background:linear-gradient(90deg,transparent,var(--line) 14%,var(--line) 86%,transparent); }
 
 .wrap { padding:34px 34px 130px; max-width:1180px; margin:0 auto; }
+
+/* ── player tab ───────────────────────────────────────── */
+.stage { display:grid; grid-template-columns:minmax(300px,420px) 1fr; gap:26px; align-items:start; }
+.deck { position:sticky; top:118px; border:1px solid var(--line); padding:22px;
+  background:linear-gradient(162deg,var(--sheet-a),var(--sheet-b)); box-shadow:var(--shadow-md); }
+.deck .who { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:18px; }
+.deck .who button { display:flex; align-items:center; gap:7px; padding:7px 12px; border-radius:20px;
+  border:1px solid var(--line-soft); background:var(--tint); color:var(--muted); font-size:12px; transition:all .25s; }
+.deck .who button i { width:7px; height:7px; border-radius:50%; background:var(--faint); }
+.deck .who button.on i { background:var(--good); box-shadow:0 0 8px var(--good); }
+.deck .who button[aria-pressed="true"] { border-color:var(--brass); color:var(--brass-lit); background:color-mix(in srgb,var(--brass) 12%,transparent); }
+.art { aspect-ratio:1; width:100%; border:1px solid var(--line-soft); display:grid; place-items:center; overflow:hidden;
+  background:radial-gradient(circle at 50% 40%, color-mix(in srgb,var(--brass) 18%,transparent), transparent 70%), var(--sunk); }
+.art img { width:100%; height:100%; object-fit:cover; }
+.art .ph { width:38%; opacity:.55; }
+.deck .ttl { font-family:var(--display); font-size:22px; margin-top:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.deck .sub { font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.deck .seekbar { margin-top:18px; height:5px; background:var(--line-soft); cursor:pointer; position:relative; }
+.deck .seekbar i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--brass-deep),var(--brass-lit)); }
+.deck .times { display:flex; justify-content:space-between; font-size:11px; color:var(--faint); margin-top:6px; font-variant-numeric:tabular-nums; }
+.deck .tx { display:flex; align-items:center; justify-content:center; gap:8px; margin-top:14px; }
+.deck .tx button { width:42px; height:42px; display:grid; place-items:center; border-radius:50%;
+  border:1px solid var(--line-soft); background:var(--tint); color:var(--cream); font-size:14px; transition:all .25s; position:relative; }
+.deck .tx button:hover:not(:disabled) { border-color:var(--brass); color:var(--brass-lit); }
+.deck .tx button:disabled { opacity:.3; cursor:default; }
+.deck .tx button.main { width:58px; height:58px; background:var(--brass); color:var(--obsidian); border-color:var(--brass); font-size:18px; }
+.deck .tx button.main:hover:not(:disabled) { background:var(--brass-lit); color:var(--obsidian); }
+.deck .tx button.mode { border:none; background:none; color:var(--faint); }
+.deck .tx button.mode[aria-pressed="true"] { color:var(--brass-lit); }
+.deck .tx button.mode sup { position:absolute; top:6px; right:6px; font-size:9px; }
+.deck .vrow { display:flex; align-items:center; gap:12px; margin-top:18px; }
+.deck .vrow input { max-width:none; flex:1; }
+.deck .vrow button { background:none; border:none; color:var(--muted); font-size:16px; }
+.deck .vrow output { font-size:12px; color:var(--muted); min-width:38px; text-align:right; font-variant-numeric:tabular-nums; }
+.crate { display:flex; flex-direction:column; gap:18px; min-width:0; }
+.crate .tools { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.crate .tools .picker { flex:1; min-width:220px; }
+.crate .tools input[type=search] { flex:1; min-width:200px; }
+.row .go { width:32px; height:32px; border-radius:50%; border:1px solid var(--line-soft); background:var(--tint);
+  color:var(--brass-lit); font-size:11px; display:grid; place-items:center; flex:none; transition:all .25s; }
+.row .go:hover { border-color:var(--brass); background:var(--brass); color:var(--obsidian); }
+.row input[type=checkbox] { width:16px; height:16px; accent-color:var(--brass); flex:none; }
+.row .fold { font-size:11px; color:var(--faint); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:30%; }
+.upnext .acts { display:flex; gap:8px; flex-wrap:wrap; padding:14px 20px; border-top:1px solid var(--line-soft); }
+.upnext .queue { padding:12px 14px; max-height:260px; overflow:auto; }
+@media (max-width:900px) { .stage { grid-template-columns:1fr; } .deck { position:static; } }
 
 /* ── play bar ─────────────────────────────────────────── */
 .dock { position:fixed; left:0; right:0; bottom:0; z-index:30; padding:0 20px 16px; pointer-events:none; }
@@ -377,6 +424,8 @@ class MediaSchedulerPanel extends HTMLElement {
     this._files = [];
     this._folders = [];
     this._root = "/media/media";
+    this._allowed = [];
+    this._pp = { player: "", sel: [], shuffle: false, repeat: "off", q: "", folder: "" };
     this._folder = "";
     this._pickerOpen = false;
     this._draft = null;
@@ -399,6 +448,7 @@ class MediaSchedulerPanel extends HTMLElement {
       this._boot();
     } else {
       this._renderDock();
+      this._renderDeck();
     }
   }
 
@@ -442,6 +492,7 @@ class MediaSchedulerPanel extends HTMLElement {
       this._files = media.files;
       this._folders = media.folders;
       this._root = media.root;
+      this._allowed = media.players || [];
       if (!this._folders.some((f) => f.path === this._folder)) this._folder = "";
       this._animate = animate;
       this._render();
@@ -470,7 +521,7 @@ class MediaSchedulerPanel extends HTMLElement {
 
   _players() {
     return Object.keys(this._hass.states)
-      .filter((id) => id.startsWith("media_player."))
+      .filter((id) => id.startsWith("media_player.") && (!this._allowed.length || this._allowed.includes(id)))
       .map((id) => ({
         id,
         name: this._hass.states[id].attributes.friendly_name || id,
@@ -500,6 +551,7 @@ class MediaSchedulerPanel extends HTMLElement {
           <nav>
             <button data-view="schedules" aria-selected="${this._view === "schedules"}">Schedules</button>
             <button data-view="library" aria-selected="${this._view === "library"}">Library</button>
+            <button data-view="player" aria-selected="${this._view === "player"}">Player</button>
           </nav>
           ${this._view === "schedules"
             ? `<button class="btn gold" id="new">New Schedule</button>`
@@ -507,7 +559,8 @@ class MediaSchedulerPanel extends HTMLElement {
         </div>
         <div class="rule"></div>
       </header>
-      <div class="wrap">${this._view === "schedules" ? this._schedulesView() : this._libraryView()}</div>
+      <div class="wrap">${this._view === "schedules" ? this._schedulesView()
+        : this._view === "player" ? this._playerView() : this._libraryView()}</div>
       <input type="file" id="picker-input" accept=".mp3,.m4a,.wav,.flac,.aac,.ogg,.opus,.mp4,.mkv,.webm,.mov" multiple hidden>`;
 
     root.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
@@ -522,17 +575,207 @@ class MediaSchedulerPanel extends HTMLElement {
     if (up) up.onclick = () => this._chooseFiles();
 
     if (this._view === "schedules") this._wireSchedules(root);
+    else if (this._view === "player") this._wirePlayer(root);
     else this._wireLibrary(root);
     this._animate = false;
     this._dockKey = null;
     this._renderDock();
   }
 
+  // ── player tab ─────────────────────────────────────────
+  _ppPlayer() {
+    const ids = this._players().map((p) => p.id);
+    if (!ids.includes(this._pp.player)) {
+      this._pp.player = ids.find((id) => this._hass.states[id].state === "playing") || ids[0] || "";
+    }
+    return this._pp.player;
+  }
+
+  _playerView() {
+    const pp = this._pp;
+    const q = pp.q.trim().toLowerCase();
+    const list = q ? this._files.filter((f) => f.path.toLowerCase().includes(q)) : this._inFolder(pp.folder);
+    return `
+      <div class="stage${this._animate ? " enter" : ""}">
+        <section class="deck" id="deck"></section>
+        <section class="crate">
+          <div class="tools">
+            ${q ? "" : this._pickerHtml(pp.folder, { id: "ppicker" })}
+            <input type="search" id="pp-q" placeholder="Search all media…" value="${esc(pp.q)}">
+          </div>
+          <div class="shelf">
+            <div class="head"><span>${q ? `Results for “${esc(pp.q)}”` : esc(pp.folder || this._root)}</span>
+              <span style="flex:0;white-space:nowrap">${list.length} file${list.length === 1 ? "" : "s"}</span>
+              ${list.length ? `<button class="btn tiny" id="pp-all">Select all</button>` : ""}</div>
+            ${list.length
+              ? list.map((f) => `
+                <label class="row">
+                  <input type="checkbox" data-sel="${esc(f.path)}" ${pp.sel.includes(f.path) ? "checked" : ""}>
+                  <span class="nm">${esc(f.name)}</span>
+                  ${q && f.path.includes("/") ? `<span class="fold">${esc(f.path.slice(0, f.path.lastIndexOf("/")))}</span>` : ""}
+                  <span class="sz">${kb(f.size)}</span>
+                  <button class="go" data-go="${esc(f.path)}" title="Play now" aria-label="Play ${esc(f.name)} now">▶</button>
+                </label>`).join("")
+              : `<div class="blank">${q ? "Nothing matches." : "No media in this folder."}</div>`}
+          </div>
+          <div class="shelf upnext">
+            <div class="head"><span>Up next · your selection</span><span style="flex:0">${pp.sel.length}</span></div>
+            ${pp.sel.length
+              ? `<ol class="queue">${pp.sel.map((f, i) => `
+                  <li><span class="ord">${String(i + 1).padStart(2, "0")}</span><span class="n">${esc(f)}</span>
+                    <button data-pup="${i}" ${i === 0 ? "disabled" : ""} title="Move up">↑</button>
+                    <button data-pdown="${i}" ${i === pp.sel.length - 1 ? "disabled" : ""} title="Move down">↓</button>
+                    <button data-prm="${i}" title="Remove">✕</button></li>`).join("")}</ol>`
+              : `<div class="blank" style="padding:26px">Tick tracks above, or press ▶ to play one right away.</div>`}
+            <div class="acts">
+              <button class="btn gold" id="pp-play" ${pp.sel.length ? "" : "disabled"}>Play selection</button>
+              <button class="btn" id="pp-add" ${pp.sel.length ? "" : "disabled"}>Add to queue</button>
+              <button class="btn" id="pp-clear" ${pp.sel.length ? "" : "disabled"}>Clear</button>
+            </div>
+          </div>
+        </section>
+      </div>`;
+  }
+
+  _wirePlayer(root) {
+    const pp = this._pp;
+    const redraw = () => { this._deckKey = null; this._render(); };
+    this._wirePicker(root, (folder) => { if (folder !== null) pp.folder = folder; redraw(); });
+    const qbox = root.querySelector("#pp-q");
+    qbox.oninput = () => {
+      pp.q = qbox.value;
+      clearTimeout(this._qTimer);
+      this._qTimer = setTimeout(() => {
+        redraw();
+        const box = this.shadowRoot.getElementById("pp-q");
+        box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+      }, 220);
+    };
+    root.querySelectorAll("[data-sel]").forEach((c) => (c.onchange = () => {
+      const f = c.dataset.sel;
+      pp.sel = c.checked ? [...pp.sel, f] : pp.sel.filter((x) => x !== f);
+      redraw();
+    }));
+    const all = root.querySelector("#pp-all");
+    if (all) all.onclick = (e) => {
+      e.preventDefault();
+      root.querySelectorAll("[data-sel]").forEach((c) => { if (!pp.sel.includes(c.dataset.sel)) pp.sel.push(c.dataset.sel); });
+      redraw();
+    };
+    root.querySelectorAll("[data-go]").forEach((b) => (b.onclick = (e) => {
+      e.preventDefault();
+      this._playNow([b.dataset.go], "replace");
+    }));
+    const move = (i, d) => { [pp.sel[i + d], pp.sel[i]] = [pp.sel[i], pp.sel[i + d]]; redraw(); };
+    root.querySelectorAll("[data-pup]").forEach((b) => (b.onclick = () => move(Number(b.dataset.pup), -1)));
+    root.querySelectorAll("[data-pdown]").forEach((b) => (b.onclick = () => move(Number(b.dataset.pdown), 1)));
+    root.querySelectorAll("[data-prm]").forEach((b) => (b.onclick = () => { pp.sel.splice(Number(b.dataset.prm), 1); redraw(); }));
+    root.querySelector("#pp-play").onclick = () => this._playNow(pp.sel, "replace");
+    root.querySelector("#pp-add").onclick = () => this._playNow(pp.sel, "add");
+    root.querySelector("#pp-clear").onclick = () => { pp.sel = []; redraw(); };
+    this._deckKey = null;
+    this._renderDeck();
+  }
+
+  async _playNow(files, mode) {
+    const player = this._ppPlayer();
+    if (!player) { this._toast("No allowed player — choose players in the integration's Configure", true); return; }
+    try {
+      const res = await this._api("POST", "play", {
+        media_player: player, files, mode, shuffle: this._pp.shuffle, repeat: this._pp.repeat,
+      });
+      const name = this._hass.states[player]?.attributes.friendly_name || player;
+      this._toast(mode === "add" ? `Added ${res.queued} to ${name}` : `Playing ${res.queued} track${res.queued === 1 ? "" : "s"} on ${name}`);
+    } catch (err) {
+      this._toast(this._why(err, "Could not play"), true);
+    }
+  }
+
+  _renderDeck() {
+    const deck = this.shadowRoot?.getElementById("deck");
+    if (!deck || this._view !== "player" || !this._hass) return;
+    const id = this._ppPlayer();
+    const st = id ? this._hass.states[id] : null;
+    if (this._dragVol || (st === this._deckKey && id === this._deckId && this._deckPP === JSON.stringify([this._pp.shuffle, this._pp.repeat]))) return;
+    this._deckKey = st; this._deckId = id; this._deckPP = JSON.stringify([this._pp.shuffle, this._pp.repeat]);
+    const players = this._players();
+    if (!st) {
+      deck.innerHTML = `<div class="blank">No players to show. Pick allowed players in Settings → Devices &amp; services → Media Scheduler → Configure.</div>`;
+      return;
+    }
+    const a = st.attributes;
+    const f = a.supported_features || 0;
+    const on = !["off", "unavailable", "unknown"].includes(st.state);
+    const playing = st.state === "playing";
+    const active = ["playing", "paused", "buffering"].includes(st.state);
+    // Shuffle/repeat show the player's own state while it plays, else the choice for the next Play.
+    const shuffle = active && f & F.SHUFFLE && a.shuffle !== undefined ? a.shuffle : this._pp.shuffle;
+    const repeat = active && f & F.REPEAT && a.repeat ? a.repeat : this._pp.repeat;
+    const vol = Math.round((a.volume_level ?? 0) * 100);
+    const dis = (bit) => (on && f & bit ? "" : "disabled");
+    const pic = a.entity_picture ? this._hass.hassUrl(a.entity_picture) : "";
+
+    deck.innerHTML = `
+      <div class="who" role="group" aria-label="Player">
+        ${players.map((p) => {
+          const s = this._hass.states[p.id];
+          return `<button data-pl="${esc(p.id)}" aria-pressed="${p.id === id}" class="${s.state === "playing" ? "on" : ""}" title="${esc(s.state)}"><i></i>${esc(p.name)}</button>`;
+        }).join("")}
+      </div>
+      <div class="art">${pic ? `<img src="${esc(pic)}" alt="">` : `<img class="ph" src="${ICON}" alt="">`}</div>
+      <div class="ttl">${esc(a.media_title || (on ? st.state.charAt(0).toUpperCase() + st.state.slice(1) : "Off"))}</div>
+      <div class="sub">${esc([a.media_artist, a.media_album_name].filter(Boolean).join(" · ") || a.friendly_name || id)}</div>
+      <div class="seekbar" id="dk-seek" title="Seek"><i id="dk-bar"></i></div>
+      <div class="times"><span id="dk-pos">0:00</span><span id="dk-dur">${a.media_duration ? "" : "–:––"}</span></div>
+      <div class="tx">
+        <button class="mode" id="dk-shuffle" aria-pressed="${!!shuffle}" title="Shuffle" aria-label="Shuffle">⤮</button>
+        <button data-dsvc="media_previous_track" ${dis(F.PREV)} title="Previous" aria-label="Previous">⏮</button>
+        <button class="main" data-dsvc="${playing ? "media_pause" : "media_play"}" ${dis(playing ? F.PAUSE : F.PLAY)}
+          title="${playing ? "Pause" : "Play"}" aria-label="${playing ? "Pause" : "Play"}">${playing ? "❚❚" : "▶"}</button>
+        <button data-dsvc="media_stop" ${dis(F.STOP)} title="Stop" aria-label="Stop">■</button>
+        <button data-dsvc="media_next_track" ${dis(F.NEXT)} title="Next" aria-label="Next">⏭</button>
+        <button class="mode" id="dk-repeat" aria-pressed="${repeat !== "off"}" title="Repeat: ${esc(repeat)}" aria-label="Repeat ${esc(repeat)}">⟲${repeat === "one" ? "<sup>1</sup>" : ""}</button>
+      </div>
+      <div class="vrow">
+        <button id="dk-mute" ${dis(F.MUTE)} title="Mute" aria-label="Mute">${a.is_volume_muted ? "🔇" : "🔊"}</button>
+        <input type="range" id="dk-vol" min="0" max="100" value="${vol}" ${dis(F.VOLUME)} aria-label="Volume">
+        <output id="dk-volv">${vol}%</output>
+      </div>`;
+
+    const call = (svc, data = {}) =>
+      this._hass.callService("media_player", svc, { entity_id: id, ...data })
+        .catch((err) => this._toast(this._why(err, "Player did not respond"), true));
+    deck.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => { this._pp.player = b.dataset.pl; this._renderDeck(); }));
+    deck.querySelectorAll("[data-dsvc]").forEach((b) => (b.onclick = () => call(b.dataset.dsvc)));
+    deck.querySelector("#dk-shuffle").onclick = () => {
+      this._pp.shuffle = !shuffle;
+      if (active && f & F.SHUFFLE) call("shuffle_set", { shuffle: this._pp.shuffle });
+      this._renderDeck();
+    };
+    deck.querySelector("#dk-repeat").onclick = () => {
+      this._pp.repeat = { off: "all", all: "one", one: "off" }[repeat] || "off";
+      if (active && f & F.REPEAT) call("repeat_set", { repeat: this._pp.repeat });
+      this._renderDeck();
+    };
+    deck.querySelector("#dk-mute").onclick = () => call("volume_mute", { is_volume_muted: !a.is_volume_muted });
+    const range = deck.querySelector("#dk-vol");
+    range.oninput = () => { this._dragVol = true; deck.querySelector("#dk-volv").textContent = `${range.value}%`; };
+    range.onchange = () => { this._dragVol = false; call("volume_set", { volume_level: Number(range.value) / 100 }); };
+    const seek = deck.querySelector("#dk-seek");
+    seek.onclick = (e) => {
+      if (!(f & F.SEEK) || !a.media_duration) return;
+      const r = seek.getBoundingClientRect();
+      call("media_seek", { seek_position: ((e.clientX - r.left) / r.width) * a.media_duration });
+    };
+    this._tickProgress();
+  }
+
   // ── play bar ───────────────────────────────────────────
   // Players the schedules use; the bar follows whichever is playing unless
   // the user picked one.
   _dockPlayers() {
-    return [...new Set(this._schedules.map((s) => s.media_player))].filter((id) => this._hass.states[id]);
+    return [...new Set([this._pp.player, ...this._schedules.map((s) => s.media_player)])]
+      .filter((id) => id && this._hass.states[id]);
   }
 
   _dockPlayer() {
@@ -544,6 +787,7 @@ class MediaSchedulerPanel extends HTMLElement {
   _renderDock() {
     const dock = this.shadowRoot?.getElementById("dock");
     if (!dock || !this._hass) return;
+    if (this._view === "player") { dock.innerHTML = ""; this._dockKey = null; this._dockId = null; return; }
     const id = this._dockPlayer();
     const st = id ? this._hass.states[id] : null;
     // HA hands out a new state object only when that entity changes, so
@@ -606,7 +850,26 @@ class MediaSchedulerPanel extends HTMLElement {
     this._tickProgress();
   }
 
+  _posOf(st) {
+    const a = st.attributes;
+    const dur = a.media_duration || 0;
+    let pos = a.media_position || 0;
+    if (st.state === "playing" && a.media_position_updated_at) {
+      pos += (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000;
+    }
+    return [dur ? Math.min(pos, dur) : pos, dur];
+  }
+
   _tickProgress() {
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    const dbar = this.shadowRoot?.getElementById("dk-bar");
+    const dst = this._deckId && this._hass?.states[this._deckId];
+    if (dbar && dst) {
+      const [pos, dur] = this._posOf(dst);
+      dbar.style.width = dur ? `${(pos / dur) * 100}%` : "0";
+      this.shadowRoot.getElementById("dk-pos").textContent = fmt(pos);
+      if (dur) this.shadowRoot.getElementById("dk-dur").textContent = fmt(dur);
+    }
     const bar = this.shadowRoot?.getElementById("pb-bar");
     const st = this._dockId && this._hass?.states[this._dockId];
     if (!bar || !st) return;
