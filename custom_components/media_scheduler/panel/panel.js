@@ -82,7 +82,7 @@ header {
   backdrop-filter:blur(14px);
 }
 .bar { display:flex; align-items:flex-end; gap:28px; flex-wrap:wrap; padding-bottom:16px; }
-.mark { flex:1; min-width:210px; }
+.mark { flex:none; min-width:210px; }
 .logo { width:48px; height:48px; align-self:center; margin-right:-12px; }
 .mark .eyebrow {
   font-size:10px; letter-spacing:.42em; text-transform:uppercase;
@@ -94,7 +94,7 @@ header {
   background:linear-gradient(94deg,var(--cream) 18%,var(--brass-lit) 58%,var(--brass) 94%);
   -webkit-background-clip:text; background-clip:text; color:transparent;
 }
-nav { display:flex; gap:4px; align-self:center; }
+nav { display:flex; gap:4px; align-self:center; flex:1; }
 nav button {
   font:inherit; font-size:12px; letter-spacing:.17em; text-transform:uppercase;
   background:none; border:none; color:var(--muted); cursor:pointer;
@@ -110,7 +110,7 @@ nav button[aria-selected="true"] { color:var(--brass-lit); }
 nav button[aria-selected="true"]::after { transform:scaleX(1); }
 .rule { height:1px; background:linear-gradient(90deg,transparent,var(--line) 14%,var(--line) 86%,transparent); }
 
-.wrap { padding:34px 34px 130px; max-width:1180px; margin:0 auto; }
+.wrap { padding:34px 34px 40px; max-width:1180px; margin:0 auto; }
 
 /* ── player tab ───────────────────────────────────────── */
 .stage { display:grid; grid-template-columns:minmax(300px,420px) 1fr; gap:26px; align-items:start; }
@@ -125,7 +125,7 @@ nav button[aria-selected="true"]::after { transform:scaleX(1); }
 .art { aspect-ratio:1; width:100%; border:1px solid var(--line-soft); display:grid; place-items:center; overflow:hidden;
   background:radial-gradient(circle at 50% 40%, color-mix(in srgb,var(--brass) 18%,transparent), transparent 70%), var(--sunk); }
 .art img { width:100%; height:100%; object-fit:cover; }
-.art .ph { width:38%; opacity:.55; }
+.art .ph { width:38%; height:auto; object-fit:contain; opacity:.55; }
 .deck .ttl { font-family:var(--display); font-size:22px; margin-top:18px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .deck .sub { font-size:11px; letter-spacing:.16em; text-transform:uppercase; color:var(--muted); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .deck .seekbar { margin-top:18px; height:5px; background:var(--line-soft); cursor:pointer; position:relative; }
@@ -159,7 +159,7 @@ nav button[aria-selected="true"]::after { transform:scaleX(1); }
 @media (max-width:900px) { .stage { grid-template-columns:1fr; } .deck { position:static; } }
 
 /* ── play bar ─────────────────────────────────────────── */
-.dock { position:fixed; left:0; right:0; bottom:0; z-index:30; padding:0 20px 16px; pointer-events:none; }
+.dock { position:sticky; bottom:0; z-index:30; padding:0 20px 16px; pointer-events:none; }
 .dock:empty { display:none; }
 .pb { pointer-events:auto; max-width:1180px; margin:0 auto; display:grid;
   grid-template-columns:minmax(150px,1.2fr) auto minmax(140px,1fr); align-items:center; gap:18px;
@@ -549,9 +549,9 @@ class MediaSchedulerPanel extends HTMLElement {
             <h1>Media Scheduler</h1>
           </div>
           <nav>
+            <button data-view="player" aria-selected="${this._view === "player"}">Player</button>
             <button data-view="schedules" aria-selected="${this._view === "schedules"}">Schedules</button>
             <button data-view="library" aria-selected="${this._view === "library"}">Library</button>
-            <button data-view="player" aria-selected="${this._view === "player"}">Player</button>
           </nav>
           ${this._view === "schedules"
             ? `<button class="btn gold" id="new">New Schedule</button>`
@@ -594,7 +594,9 @@ class MediaSchedulerPanel extends HTMLElement {
   _playerView() {
     const pp = this._pp;
     const q = pp.q.trim().toLowerCase();
-    const list = q ? this._files.filter((f) => f.path.toLowerCase().includes(q)) : this._inFolder(pp.folder);
+    const list = q ? this._files.filter((f) => f.path.toLowerCase().includes(q))
+      : pp.folder ? this._inFolder(pp.folder) : this._files;
+    const showFold = q || !pp.folder;
     return `
       <div class="stage${this._animate ? " enter" : ""}">
         <section class="deck" id="deck"></section>
@@ -604,7 +606,7 @@ class MediaSchedulerPanel extends HTMLElement {
             <input type="search" id="pp-q" placeholder="Search all media…" value="${esc(pp.q)}">
           </div>
           <div class="shelf">
-            <div class="head"><span>${q ? `Results for “${esc(pp.q)}”` : esc(pp.folder || this._root)}</span>
+            <div class="head"><span>${q ? `Results for “${esc(pp.q)}”` : pp.folder ? esc(pp.folder) : `All media · ${esc(this._root)}`}</span>
               <span style="flex:0;white-space:nowrap">${list.length} file${list.length === 1 ? "" : "s"}</span>
               ${list.length ? `<button class="btn tiny" id="pp-all">Select all</button>` : ""}</div>
             ${list.length
@@ -612,7 +614,7 @@ class MediaSchedulerPanel extends HTMLElement {
                 <label class="row">
                   <input type="checkbox" data-sel="${esc(f.path)}" ${pp.sel.includes(f.path) ? "checked" : ""}>
                   <span class="nm">${esc(f.name)}</span>
-                  ${q && f.path.includes("/") ? `<span class="fold">${esc(f.path.slice(0, f.path.lastIndexOf("/")))}</span>` : ""}
+                  ${showFold && f.path.includes("/") ? `<span class="fold">${esc(f.path.slice(0, f.path.lastIndexOf("/")))}</span>` : ""}
                   <span class="sz">${kb(f.size)}</span>
                   <button class="go" data-go="${esc(f.path)}" title="Play now" aria-label="Play ${esc(f.name)} now">▶</button>
                 </label>`).join("")
