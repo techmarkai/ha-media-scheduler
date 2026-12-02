@@ -881,7 +881,6 @@ class MediaSchedulerPanel extends HTMLElement {
     }
     if (dur) pos = Math.min(pos, dur);
     bar.style.width = dur ? `${(pos / dur) * 100}%` : "0";
-    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
     this.shadowRoot.getElementById("pb-time").textContent = dur ? `${fmt(pos)} / ${fmt(dur)}` : "";
   }
 
