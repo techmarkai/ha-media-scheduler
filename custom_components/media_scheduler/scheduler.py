@@ -104,8 +104,21 @@ def validate(data: dict) -> dict:
     if start_date and end_date and _parse_date(str(end_date)) < _parse_date(str(start_date)):
         raise ValueError("End date must be on or after start date")
 
+    # Optional per-schedule volume, 0-100; None leaves the player as it is.
+    volume = data.get("volume")
+    if volume in (None, ""):
+        volume = None
+    else:
+        try:
+            volume = int(volume)
+        except (TypeError, ValueError):
+            raise ValueError("Volume must be a whole number") from None
+        if not 0 <= volume <= 100:
+            raise ValueError("Volume must be between 0 and 100")
+
     return {
         "id": str(data.get("id") or uuid.uuid4().hex[:12]),
+        "volume": volume,
         "name": name,
         "enabled": bool(data.get("enabled", True)),
         "media_player": player,
@@ -282,6 +295,16 @@ class ScheduleManager:
                 schedule["name"],
                 player,
             )
+
+        if schedule.get("volume") is not None:
+            try:
+                await self.hass.services.async_call(
+                    "media_player", "volume_set",
+                    {"entity_id": player, "volume_level": schedule["volume"] / 100},
+                    blocking=True,
+                )
+            except Exception:  # noqa: BLE001 - a player without volume still plays
+                _LOGGER.warning("Schedule %s: volume_set failed on %s", schedule["name"], player)
 
         if use_player_repeat:
             try:

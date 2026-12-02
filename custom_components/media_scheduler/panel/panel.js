@@ -1,5 +1,6 @@
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const FONTS = "https://fonts.googleapis.com/css2?family=Marcellus&family=IBM+Plex+Sans+Arabic:wght@300;400;500;600&display=swap";
+const ICON = new URL("icon.png", import.meta.url).href;
 const ENQUEUE = 2097152; // MediaPlayerEntityFeature.MEDIA_ENQUEUE
 
 const GRAIN =
@@ -7,6 +8,9 @@ const GRAIN =
   encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" width="140" height="140"><filter id="n"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="3"/><feColorMatrix type="saturate" values="0"/></filter><rect width="140" height="140" filter="url(#n)" opacity="0.5"/></svg>`
   );
+
+// MediaPlayerEntityFeature bits the play bar uses.
+const F = { PAUSE: 1, SEEK: 2, VOLUME: 4, MUTE: 8, PREV: 16, NEXT: 32, STOP: 4096, PLAY: 16384 };
 
 const CSS = `
 /* Obsidian & brass by night, parchment & bronze by day. The palette is one
@@ -78,6 +82,7 @@ header {
 }
 .bar { display:flex; align-items:flex-end; gap:28px; flex-wrap:wrap; padding-bottom:16px; }
 .mark { flex:1; min-width:210px; }
+.logo { width:48px; height:48px; align-self:center; margin-right:-12px; }
 .mark .eyebrow {
   font-size:10px; letter-spacing:.42em; text-transform:uppercase;
   color:var(--brass); opacity:.8; margin-bottom:5px;
@@ -104,7 +109,42 @@ nav button[aria-selected="true"] { color:var(--brass-lit); }
 nav button[aria-selected="true"]::after { transform:scaleX(1); }
 .rule { height:1px; background:linear-gradient(90deg,transparent,var(--line) 14%,var(--line) 86%,transparent); }
 
-.wrap { padding:34px; max-width:1180px; margin:0 auto; }
+.wrap { padding:34px 34px 130px; max-width:1180px; margin:0 auto; }
+
+/* ── play bar ─────────────────────────────────────────── */
+.dock { position:fixed; left:0; right:0; bottom:0; z-index:30; padding:0 20px 16px; pointer-events:none; }
+.dock:empty { display:none; }
+.pb { pointer-events:auto; max-width:1180px; margin:0 auto; display:grid;
+  grid-template-columns:minmax(150px,1.2fr) auto minmax(140px,1fr); align-items:center; gap:18px;
+  padding:16px 20px 14px; border:1px solid var(--line); border-radius:2px;
+  background:linear-gradient(162deg,var(--sheet-a),var(--sheet-b)); box-shadow:var(--shadow-md);
+  position:relative; overflow:hidden; }
+.pb .now { min-width:0; }
+.pb .now .t { font-family:var(--display); font-size:17px; color:var(--cream); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb .now .s { font-size:11px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted); margin-top:3px;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pb .now select { margin-top:6px; padding:3px 6px; font-size:11px; width:auto; max-width:100%; }
+.pb .ctl { display:flex; align-items:center; gap:6px; }
+.pb .ctl button { width:38px; height:38px; display:grid; place-items:center; border-radius:50%;
+  border:1px solid var(--line-soft); background:var(--tint); color:var(--cream); font-size:13px; transition:border-color .25s, color .25s; }
+.pb .ctl button:hover:not(:disabled) { border-color:var(--brass); color:var(--brass-lit); }
+.pb .ctl button:disabled { opacity:.3; cursor:default; }
+.pb .ctl button.main { width:46px; height:46px; background:var(--brass); color:var(--obsidian); border-color:var(--brass); font-size:15px; }
+.pb .ctl button.main:hover:not(:disabled) { background:var(--brass-lit); color:var(--obsidian); }
+.pb .vol { display:flex; align-items:center; gap:10px; justify-content:flex-end; }
+.pb .vol button { background:none; border:none; color:var(--muted); font-size:15px; padding:4px; }
+.pb .vol output { font-size:11px; color:var(--muted); min-width:34px; text-align:right; font-variant-numeric:tabular-nums; }
+.pb .prog { position:absolute; left:0; right:0; top:0; height:3px; background:var(--line-soft); }
+.pb .prog.seek { cursor:pointer; height:5px; }
+.pb .prog i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--brass-deep),var(--brass-lit)); }
+.pb .time { position:absolute; right:20px; top:9px; font-size:10px; color:var(--faint); font-variant-numeric:tabular-nums; letter-spacing:.06em; }
+input[type=range] { accent-color:var(--brass); width:100%; max-width:160px; padding:0; border:none; background:none; }
+.volrow { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.volrow output { font-family:var(--display); font-size:17px; min-width:46px; color:var(--cream); }
+@media (max-width:720px) {
+  .pb { grid-template-columns:1fr auto; } .pb .vol { grid-column:1 / -1; justify-content:flex-start; }
+  .pb .vol input { max-width:none; }
+}
 
 /* ── buttons ──────────────────────────────────────────── */
 button { font:inherit; cursor:pointer; }
@@ -357,6 +397,8 @@ class MediaSchedulerPanel extends HTMLElement {
     if (!this._ready) {
       this._ready = true;
       this._boot();
+    } else {
+      this._renderDock();
     }
   }
 
@@ -368,7 +410,8 @@ class MediaSchedulerPanel extends HTMLElement {
       link.href = FONTS;
       document.head.appendChild(link);
     }
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="root"></div><div class="toasts" id="toasts"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="root"></div><div class="dock" id="dock"></div><div class="toasts" id="toasts"></div>`;
+    this._tick = setInterval(() => this._tickProgress(), 1000);
     this._onDocClick = () => {
       if (this._pickerOpen) { this._pickerOpen = false; this._render(); }
     };
@@ -380,6 +423,7 @@ class MediaSchedulerPanel extends HTMLElement {
 
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearInterval(this._tick);
     document.removeEventListener("click", this._onDocClick);
   }
 
@@ -448,6 +492,7 @@ class MediaSchedulerPanel extends HTMLElement {
     root.innerHTML = `
       <header>
         <div class="bar">
+          <img class="logo" src="${ICON}" alt="" width="48" height="48">
           <div class="mark">
             <div class="eyebrow">B A I T</div>
             <h1>Media Scheduler</h1>
@@ -479,6 +524,102 @@ class MediaSchedulerPanel extends HTMLElement {
     if (this._view === "schedules") this._wireSchedules(root);
     else this._wireLibrary(root);
     this._animate = false;
+    this._dockKey = null;
+    this._renderDock();
+  }
+
+  // ── play bar ───────────────────────────────────────────
+  // Players the schedules use; the bar follows whichever is playing unless
+  // the user picked one.
+  _dockPlayers() {
+    return [...new Set(this._schedules.map((s) => s.media_player))].filter((id) => this._hass.states[id]);
+  }
+
+  _dockPlayer() {
+    const ids = this._dockPlayers();
+    if (this._dockPick && ids.includes(this._dockPick)) return this._dockPick;
+    return ids.find((id) => ["playing", "paused", "buffering"].includes(this._hass.states[id].state)) || ids[0];
+  }
+
+  _renderDock() {
+    const dock = this.shadowRoot?.getElementById("dock");
+    if (!dock || !this._hass) return;
+    const id = this._dockPlayer();
+    const st = id ? this._hass.states[id] : null;
+    // HA hands out a new state object only when that entity changes, so
+    // unrelated updates (and a volume drag in progress) don't redraw.
+    if (this._dragVol || (st === this._dockKey && id === this._dockId)) return;
+    this._dockKey = st; this._dockId = id;
+    if (!st) { dock.innerHTML = ""; return; }
+
+    const a = st.attributes;
+    const f = a.supported_features || 0;
+    const on = !["off", "unavailable", "unknown"].includes(st.state);
+    const playing = st.state === "playing";
+    const title = a.media_title || (on ? st.state.charAt(0).toUpperCase() + st.state.slice(1) : "Off");
+    const sub = [a.media_artist, a.media_album_name].filter(Boolean).join(" · ") || a.friendly_name || id;
+    const vol = Math.round((a.volume_level ?? 0) * 100);
+    const ids = this._dockPlayers();
+    const dis = (bit) => (on && f & bit ? "" : "disabled");
+
+    dock.innerHTML = `
+      <div class="pb">
+        <div class="prog${f & F.SEEK && a.media_duration ? " seek" : ""}" id="pb-prog"><i id="pb-bar"></i></div>
+        <span class="time" id="pb-time"></span>
+        <div class="now">
+          <div class="t">${esc(title)}</div>
+          <div class="s">${esc(sub)}</div>
+          ${ids.length > 1
+            ? `<select id="pb-player" aria-label="Player">${ids.map((p) => `<option value="${esc(p)}" ${p === id ? "selected" : ""}>${esc(this._hass.states[p].attributes.friendly_name || p)}</option>`).join("")}</select>`
+            : ""}
+        </div>
+        <div class="ctl">
+          <button data-svc="media_previous_track" ${dis(F.PREV)} title="Previous" aria-label="Previous">⏮</button>
+          <button class="main" data-svc="${playing ? "media_pause" : "media_play"}" ${dis(playing ? F.PAUSE : F.PLAY)}
+            title="${playing ? "Pause" : "Play"}" aria-label="${playing ? "Pause" : "Play"}">${playing ? "❚❚" : "▶"}</button>
+          <button data-svc="media_stop" ${dis(F.STOP)} title="Stop" aria-label="Stop">■</button>
+          <button data-svc="media_next_track" ${dis(F.NEXT)} title="Next" aria-label="Next">⏭</button>
+        </div>
+        <div class="vol">
+          ${f & F.MUTE ? `<button id="pb-mute" title="Mute" aria-label="Mute">${a.is_volume_muted ? "🔇" : "🔊"}</button>` : ""}
+          <input type="range" id="pb-vol" min="0" max="100" value="${vol}" ${dis(F.VOLUME)} aria-label="Volume">
+          <output id="pb-volv">${vol}%</output>
+        </div>
+      </div>`;
+
+    const call = (svc, data = {}) =>
+      this._hass.callService("media_player", svc, { entity_id: id, ...data })
+        .catch((err) => this._toast(this._why(err, "Player did not respond"), true));
+    dock.querySelectorAll("[data-svc]").forEach((b) => (b.onclick = () => call(b.dataset.svc)));
+    const pick = dock.querySelector("#pb-player");
+    if (pick) pick.onchange = () => { this._dockPick = pick.value; this._renderDock(); };
+    const mute = dock.querySelector("#pb-mute");
+    if (mute) mute.onclick = () => call("volume_mute", { is_volume_muted: !a.is_volume_muted });
+    const range = dock.querySelector("#pb-vol");
+    range.oninput = () => { this._dragVol = true; dock.querySelector("#pb-volv").textContent = `${range.value}%`; };
+    range.onchange = () => { this._dragVol = false; call("volume_set", { volume_level: Number(range.value) / 100 }); };
+    const prog = dock.querySelector("#pb-prog");
+    if (prog.classList.contains("seek")) prog.onclick = (e) => {
+      const r = prog.getBoundingClientRect();
+      call("media_seek", { seek_position: ((e.clientX - r.left) / r.width) * a.media_duration });
+    };
+    this._tickProgress();
+  }
+
+  _tickProgress() {
+    const bar = this.shadowRoot?.getElementById("pb-bar");
+    const st = this._dockId && this._hass?.states[this._dockId];
+    if (!bar || !st) return;
+    const a = st.attributes;
+    const dur = a.media_duration || 0;
+    let pos = a.media_position || 0;
+    if (st.state === "playing" && a.media_position_updated_at) {
+      pos += (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000;
+    }
+    if (dur) pos = Math.min(pos, dur);
+    bar.style.width = dur ? `${(pos / dur) * 100}%` : "0";
+    const fmt = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+    this.shadowRoot.getElementById("pb-time").textContent = dur ? `${fmt(pos)} / ${fmt(dur)}` : "";
   }
 
   // ── schedules ──────────────────────────────────────────
@@ -526,6 +667,7 @@ class MediaSchedulerPanel extends HTMLElement {
         <div class="tags">
           <span class="tag lead">${esc(this._playback(s))}</span>
           ${s.shuffle ? `<span class="tag">Shuffled</span>` : ""}
+          ${s.volume != null ? `<span class="tag">Vol ${s.volume}%</span>` : ""}
           <span class="tag">${s.files.length} track${s.files.length === 1 ? "" : "s"}</span>
         </div>
         <div class="lines">
@@ -773,7 +915,7 @@ class MediaSchedulerPanel extends HTMLElement {
       ? { ...existing, files: [...existing.files] }
       : {
           name: "", enabled: true, media_player: this._players()[0]?.id || "", files: [],
-          repeat: "once", repeat_count: 2, shuffle: false, recurrence: "daily",
+          repeat: "once", repeat_count: 2, shuffle: false, recurrence: "daily", volume: null,
           start_time: "08:00", end_time: "", days: [], date: today, start_date: "", end_date: "",
         };
     this._editorFolder = this._folder;
@@ -804,6 +946,13 @@ class MediaSchedulerPanel extends HTMLElement {
              ${players.map((p) => `<option value="${esc(p.id)}" ${p.id === d.media_player ? "selected" : ""}>${esc(p.name)}${p.queues ? "" : "  (no queue)"}</option>`).join("")
                || `<option value="">No media players found</option>`}
            </select></div>
+         <div><label class="lb" for="f-vol">Volume</label>
+           <div class="volrow">
+             <label class="sw"><input type="checkbox" id="f-setvol" ${d.volume != null ? "checked" : ""}> Set volume</label>
+             ${d.volume != null
+               ? `<input type="range" id="f-vol" min="0" max="100" value="${esc(d.volume)}"><output id="f-volv">${esc(d.volume)}%</output>`
+               : `<span class="note">Plays at the player's current volume</span>`}
+           </div></div>
          ${cantQueue ? `<p class="warn">${esc(chosen.attributes.friendly_name || d.media_player)} cannot queue media — only the first track would play. Choose a player marked without “no queue”.</p>` : ""}
 
          <div>
@@ -887,13 +1036,15 @@ class MediaSchedulerPanel extends HTMLElement {
       d.shuffle = g("#f-shuffle").checked;
       d.enabled = g("#f-enabled").checked;
       if (g("#f-count")) d.repeat_count = Number(g("#f-count").value);
+      d.volume = g("#f-setvol").checked ? Number(g("#f-vol")?.value ?? 40) : null;
       if (g("#f-date")) d.date = g("#f-date").value;
       if (g("#f-sd")) d.start_date = g("#f-sd").value;
       if (g("#f-ed")) d.end_date = g("#f-ed").value;
     };
     const redraw = () => { sync(); this._renderEditor(); };
 
-    ["#f-rec", "#f-repeat", "#f-player"].forEach((s) => (g(s).onchange = redraw));
+    ["#f-rec", "#f-repeat", "#f-player", "#f-setvol"].forEach((s) => (g(s).onchange = redraw));
+    if (g("#f-vol")) g("#f-vol").oninput = () => { g("#f-volv").textContent = `${g("#f-vol").value}%`; };
     g("#f-name").oninput = () => { d.name = g("#f-name").value; };
 
     this._wirePicker(dlg, (folder) => {

@@ -125,6 +125,9 @@ def test_validate():
             return True
         raise AssertionError("accepted bad schedule: %r" % over)
 
+    assert s["volume"] is None and scheduler.validate({**base, "volume": "35"})["volume"] == 35
+    assert rejects(volume=101) and rejects(volume=-1) and rejects(volume="loud")
+
     rejects(name="  ")
     rejects(media_player="light.kitchen")
     rejects(files=[])

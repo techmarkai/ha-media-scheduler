@@ -1,3 +1,5 @@
+<img src="icon.png" width="96" alt="">
+
 # Media Scheduler
 
 Sidebar panel for Home Assistant that creates, views and deletes media playback
@@ -30,6 +32,9 @@ Requires HA's `media_source` to serve `/media` as `local` (the default when a
 `media_dirs` override isn't set).
 
 ## What the UI does
+
+- **Play bar** — pinned at the bottom: current track, progress (click to seek), previous / play-pause / stop / next, mute and volume, for the players your schedules use.
+- **Per-schedule volume** — each schedule can set the player's volume (0–100%) right before it starts, or leave it as is.
 
 - **Browse/select** — lists every audio/video file under `/media/media`, filterable.
 - **Playlist** — tick files, reorder with ↑/↓; queued via `play_media` (`enqueue: replace` then `add`).
