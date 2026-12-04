@@ -196,7 +196,10 @@ def test_music_assistant_one_call(root):
             calls.append((domain, service, data))
 
     m = scheduler.ScheduleManager.__new__(scheduler.ScheduleManager)
-    m.hass = types.SimpleNamespace(services=Services())
+    async def run_job(fn, *args):
+        return fn(*args)
+
+    m.hass = types.SimpleNamespace(services=Services(), async_add_executor_job=run_job)
     m._features = lambda p: scheduler.FEATURE_MEDIA_ENQUEUE
     ma_calls = []
 

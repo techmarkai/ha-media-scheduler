@@ -38,8 +38,8 @@ In a dashboard: **Edit → Add card → search "Media Scheduler"**. Both have a 
 
 | Card | Use |
 |---|---|
-| **Media Scheduler Player** (`custom:media-scheduler-card`) | Art (optional blurred backdrop), track, progress/seek, shuffle · prev · play · next · repeat, volume slider, one-tap playlists |
-| **Media Scheduler Mini Player** (`custom:media-scheduler-mini-card`) | One row: art/icon, track, play/pause; optional volume slider |
+| **Media Scheduler Player** (`custom:media-scheduler-card`) | Art (optional blurred backdrop), track, progress/seek, shuffle · prev · play · next · stop · repeat, volume slider, one-tap playlists |
+| **Media Scheduler Mini Player** (`custom:media-scheduler-mini-card`) | One row: art/icon, track, stop (while playing), play/pause; optional volume slider |
 
 ```yaml
 type: custom:media-scheduler-card

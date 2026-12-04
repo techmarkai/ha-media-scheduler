@@ -309,8 +309,7 @@ class ScheduleManager:
         if not isinstance(files, list) or not files:
             raise ValueError("Pick at least one media file")
         files = [str(f) for f in files]
-        for f in files:
-            resolve_media(f)
+        await self.hass.async_add_executor_job(lambda: [resolve_media(f) for f in files])
         repeat = data.get("repeat") or "off"
         if repeat not in VALID_PLAYER_REPEAT:
             raise ValueError("Repeat must be off, all or one")
@@ -394,12 +393,17 @@ class ScheduleManager:
                 _LOGGER.exception("Schedule %s: repeat_set failed on %s", schedule["name"], player)
                 use_player_repeat = False
 
-        items = []
-        for rel in queue:
-            try:
-                items.append((rel, resolve_media(rel)))
-            except ValueError as err:
-                _LOGGER.warning("Schedule %s: skipping %s (%s)", schedule["name"], rel, err)
+        def _resolve_all():
+            out = []
+            for rel in queue:
+                try:
+                    out.append((rel, resolve_media(rel)))
+                except ValueError as err:
+                    _LOGGER.warning("Schedule %s: skipping %s (%s)", schedule["name"], rel, err)
+            return out
+
+        # resolve_media stats files on disk: keep it off the event loop.
+        items = await self.hass.async_add_executor_job(_resolve_all)
 
         played = 0
         # Music Assistant starts an "add" right away while the player is still

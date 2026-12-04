@@ -236,7 +236,8 @@
           </div>
           <select class="pick" id="pick" hidden aria-label="Player"></select>
           <button class="ctl" id="browseBtn" aria-label="Browse media" title="Browse media">${icon("mdi:folder-music-outline")}</button>
-          ${mini ? `<button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>` : ""}
+          ${mini ? `<button class="ctl" id="stop" aria-label="Stop" title="Stop">${icon("mdi:stop")}</button>
+          <button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>` : ""}
         </div>
         ${mini ? "" : `
         <div class="prog" id="prog"><span id="pos">0:00</span><div class="bar" id="bar" role="slider" aria-label="Position" tabindex="-1"><div class="fill"></div></div><span id="dur">0:00</span></div>
@@ -245,6 +246,7 @@
           <button class="ctl" id="prev" aria-label="Previous">${icon("mdi:skip-previous")}</button>
           <button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>
           <button class="ctl" id="next" aria-label="Next">${icon("mdi:skip-next")}</button>
+          <button class="ctl" id="stop" aria-label="Stop" title="Stop">${icon("mdi:stop")}</button>
           <button class="ctl" id="repeat" aria-label="Repeat">${icon("mdi:repeat-off")}</button>
         </div>`}
         <div class="vol" id="vol">
@@ -276,7 +278,7 @@
         card: this.shadowRoot.querySelector("ha-card"), bg: this.shadowRoot.querySelector(".bg"),
         shape: $("shape"), info: $("info"), title: $("title"), sub: $("sub"), pick: $("pick"), play: $("play"),
         prog: $("prog"), bar: $("bar"), pos: $("pos"), dur: $("dur"), shuffle: $("shuffle"), prev: $("prev"),
-        next: $("next"), repeat: $("repeat"), vol: $("vol"), mute: $("mute"), slider: $("slider"), pct: $("pct"),
+        next: $("next"), stop: $("stop"), repeat: $("repeat"), vol: $("vol"), mute: $("mute"), slider: $("slider"), pct: $("pct"),
         chips: $("chips"), warn: $("warn"), browseBtn: $("browseBtn"), browse: $("browse"), up: $("up"),
         path: $("path"), playAll: $("playAll"), list: $("list"), selBtn: $("selBtn"), selbar: $("selbar"),
         selN: $("selN"), selClear: $("selClear"), selQueue: $("selQueue"), selPlay: $("selPlay"),
@@ -335,6 +337,12 @@
         else svc("media_play_pause");
       });
       e.prev?.addEventListener("click", () => svc("media_previous_track"));
+      // Stop: media_stop where supported, else pause (some players have no stop).
+      e.stop.addEventListener("click", () => {
+        const f = this._st?.attributes.supported_features || 0;
+        e.play.firstElementChild.setAttribute("icon", "mdi:play");
+        svc(f & F.STOP ? "media_stop" : "media_pause");
+      });
       e.next?.addEventListener("click", () => svc("media_next_track"));
       e.shuffle?.addEventListener("click", () => svc("shuffle_set", { shuffle: !this._st?.attributes.shuffle }));
       e.repeat?.addEventListener("click", () => svc("repeat_set", { repeat: REPEAT_NEXT[this._st?.attributes.repeat || "off"] }));
@@ -560,7 +568,7 @@
         e.sub.textContent = this._entity ? `${this._entity} not found` : "Pick a player in the card settings";
         e.card.classList.add("off");
         e.bg.hidden = true;
-        for (const k of ["play", "prev", "next", "shuffle", "repeat", "mute"]) if (e[k]) e[k].disabled = true;
+        for (const k of ["play", "prev", "next", "stop", "shuffle", "repeat", "mute"]) if (e[k]) e[k].disabled = true;
         this._tick(false);
         return;
       }
@@ -593,6 +601,9 @@
       // transport
       e.play.disabled = st.state === "unavailable";
       e.play.firstElementChild.setAttribute("icon", st.state === "off" ? "mdi:power" : playing ? (f & F.PAUSE ? "mdi:pause" : "mdi:stop") : "mdi:play");
+      const active = playing || st.state === "paused" || st.state === "buffering";
+      e.stop.disabled = !active || !(f & (F.STOP | F.PAUSE));
+      if (c.layout === "minimal") e.stop.hidden = !active;
       if (e.prev) {
         e.prev.disabled = !on || !(f & F.PREV);
         e.next.disabled = !on || !(f & F.NEXT);
