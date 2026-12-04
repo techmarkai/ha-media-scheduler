@@ -58,8 +58,9 @@ Controls appear only when the player supports them.
 
 Some players (LinkPlay amplifiers, many DLNA/UPnP renderers) take one track at a time. For these Media Scheduler runs
 its own lightweight sequencer: it plays a track, and when the player reports the end (it goes idle, or its position
-wraps back to 0 because the device repeats by itself) it plays the next. Stop, power-off or another app playing on the
-player ends the playlist; Next / Previous move through it. The sequence is saved, so after a Home Assistant restart it
+wraps back to 0 because the device repeats by itself) it plays the next. Stop or power-off ends the playlist; an announcement
+played over it (e.g. an Azan automation) pauses it, and it resumes the same track at the same position when the
+announcement ends (interruptions over 15 minutes end it); Next / Previous move through it. The sequence is saved, so after a Home Assistant restart it
 keeps following the track that is playing, or moves on to the next one if the track ended during a short restart
 (under 10 minutes). Music Assistant players get the whole list in one call instead.
 

@@ -293,6 +293,59 @@ def test_sequencer():
     assert stops == ["media_stop"]
 
 
+def test_announcement_resumes():
+    """An Azan played over the list (pause, play_media, ends) resumes the same track and spot."""
+    import asyncio
+    from datetime import timedelta
+    clock = [datetime(2026, 1, 1, tzinfo=UTC)]
+    scheduler.dt_util.utcnow = lambda: clock[0]
+    tasks, calls, played = [], [], []
+    real_sleep = asyncio.sleep
+    scheduler.asyncio = types.SimpleNamespace(sleep=lambda s: real_sleep(0))
+
+    async def svc(domain, service, data, blocking=False, context=None):
+        calls.append((service, data.get("seek_position")))
+
+    hass = types.SimpleNamespace(async_create_task=lambda c: tasks.append(c),
+                                 services=types.SimpleNamespace(async_call=svc))
+    seq = scheduler.Sequencer(hass, "media_player.amp", [("a.mp3", "u/a"), ("b.mp3", "u/b")], "t")
+    seq.on_done = lambda s: None
+
+    async def fake_play():
+        played.append(seq.items[seq.idx][0])
+        seq._grace_until = clock[0] + scheduler.SEQ_GRACE
+        seq._pos = None
+
+    seq._play = fake_play
+    run = lambda: [asyncio.run(t) for t in tasks] and tasks.clear()
+    st = lambda state, pos=None, dur=None: types.SimpleNamespace(
+        state=state, attributes={"media_position": pos, "media_duration": dur})
+    ev = lambda old, new: seq._on_state(types.SimpleNamespace(data={"old_state": old, "new_state": new}))
+    call = lambda svc_name: seq._on_call(types.SimpleNamespace(
+        data={"domain": "media_player", "service": svc_name, "service_data": {"entity_id": "media_player.amp"}},
+        context=types.SimpleNamespace(id="automation")))
+
+    asyncio.run(seq._play())
+    clock[0] += timedelta(seconds=10)
+    ev(st("playing"), st("playing", 120, 600))       # track a at 2:00
+    call("media_pause"); ev(st("playing"), st("paused", 120, 600))
+    call("play_media")                                # the Azan
+    ev(st("paused"), st("playing", 0, 180))
+    ev(st("playing"), st("playing", 90, 180))
+    assert played == ["a.mp3"] and seq._held          # held, not advanced, not cancelled
+    ev(st("playing"), st("idle"))                     # Azan finished
+    run()
+    assert played == ["a.mp3", "a.mp3"] and ("media_seek", 120) in calls and not seq._held
+
+    # an interruption that runs past the limit ends the list instead
+    done = []
+    seq.on_done = done.append
+    call("play_media")
+    clock[0] += scheduler.SEQ_INTERRUPT_MAX + timedelta(minutes=1)
+    ev(st("playing"), st("playing", 5, 3600))
+    assert done == [seq]
+
+
 def test_resume(root):
     """After a restart: follow a still-playing track, or carry on if it just ended."""
     import asyncio
@@ -392,6 +445,7 @@ if __name__ == "__main__":
         test_build_queue()
         test_music_assistant_one_call(root)
         test_sequencer()
+        test_announcement_resumes()
         test_resume(root)
         test_next_run()
         test_configurable_root(tmp)

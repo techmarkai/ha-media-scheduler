@@ -1,6 +1,7 @@
 """Schedule storage + the backend timer that fires playback."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import random
 import uuid
@@ -27,7 +28,10 @@ from .media import list_media_files, media_type, resolve_media  # noqa: F401 (re
 _LOGGER = logging.getLogger(__name__)
 
 # Services from anyone else that end a sequence on that player.
-SEQ_CANCEL = {"media_stop", "turn_off", "play_media", "clear_playlist", "select_source"}
+SEQ_CANCEL = {"media_stop", "turn_off", "clear_playlist", "select_source"}
+# Someone else's play_media (an Azan / doorbell announcement) holds the list;
+# it resumes where it was once that sound ends, unless it runs this long.
+SEQ_INTERRUPT_MAX = timedelta(minutes=15)
 SEQ_GRACE = timedelta(seconds=4)
 SEQ_WRAP = 15  # seconds: position near the end, then near 0 = the track looped
 SEQ_RESUME_WINDOW = timedelta(minutes=10)  # after a restart, still play the next track
@@ -39,8 +43,9 @@ class Sequencer:
 
     Event-driven, no polling: advances when the player leaves "playing" for an
     idle state, or when its position wraps from the end back to 0 (a device on
-    its own repeat never goes idle). Stop / power off / someone else's
-    play_media cancel it; next/previous move through the list.
+    its own repeat never goes idle). Stop / power off cancel it; someone
+    else's play_media (an announcement) holds it and it resumes at the same
+    track and position afterwards; next/previous move through the list.
     """
 
     def __init__(self, hass, player: str, items: list[tuple[str, str]], name: str) -> None:
@@ -51,6 +56,7 @@ class Sequencer:
         self.on_change = None
         self._grace_until = None
         self._pos = None
+        self._held = None  # {"since", "pos", "saw", "hpos"} while interrupted
         self._unsubs: list = []
 
     async def start(self) -> None:
@@ -99,6 +105,34 @@ class Sequencer:
                 self.idx += 1
         self.cancel()
 
+    def _on_held_state(self, old, new, pos, dur) -> None:
+        """Interrupted: wait for the other sound to end, then pick the list up again."""
+        held = self._held
+        if dt_util.utcnow() - held["since"] > SEQ_INTERRUPT_MAX:
+            self.cancel()
+            return
+        ended = held["saw"] and bool(old and old.state == "playing" and new.state in ("idle", "standby"))
+        looped = (held["saw"] and new.state == "playing" and pos is not None and bool(dur)
+                  and held["hpos"] is not None and held["hpos"] >= dur - SEQ_WRAP and pos < SEQ_WRAP)
+        if new.state == "playing":
+            held["saw"] = True
+        if pos is not None:
+            held["hpos"] = pos
+        if ended or looped:
+            self._held = None
+            self.hass.async_create_task(self._resume(held["pos"]))
+
+    async def _resume(self, pos) -> None:
+        await self._play()
+        if pos and pos > SEQ_WRAP:
+            await asyncio.sleep(2)  # let the player start before seeking
+            try:
+                await self.hass.services.async_call(
+                    "media_player", "media_seek", {"entity_id": self.player, "seek_position": pos},
+                    blocking=True, context=self.ctx)
+            except Exception:  # noqa: BLE001 - no seek: the track starts over
+                _LOGGER.debug("Seek after resume failed on %s", self.player)
+
     def _jump(self, step: int, looping: bool = False) -> None:
         self.idx = max(0, self.idx + step)
         if self.idx >= len(self.items):
@@ -126,6 +160,8 @@ class Sequencer:
             self._jump(-1)
         elif service in SEQ_CANCEL:
             self.cancel()
+        elif service == "play_media" and not self._held:
+            self._held = {"since": dt_util.utcnow(), "pos": self._pos, "saw": False, "hpos": None}
 
     @callback
     def _on_state(self, event) -> None:
@@ -135,6 +171,9 @@ class Sequencer:
             return
         pos = new.attributes.get("media_position")
         dur = new.attributes.get("media_duration")
+        if self._held:
+            self._on_held_state(old, new, pos, dur)
+            return
         if self._grace_until and dt_util.utcnow() < self._grace_until:
             return  # positions here may still be the previous track's
         ended = bool(old and old.state == "playing" and new.state in ("idle", "standby"))
