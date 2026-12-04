@@ -208,6 +208,7 @@
       this._st = undefined;
       this._pic = undefined;
       this._metaLoading = false;
+      this._metaAt = 0;
       this._lib = null;
       this._folder = "";
       this._sel = null;
@@ -223,7 +224,13 @@
         : { columns: 12, rows: "auto", min_columns: 6 };
     }
 
-    get _entity() { return this._picked || this._cfg.entity || this._meta?.players?.[0] || ""; }
+    // Follows the integration: a configured player it no longer allows falls back to its first allowed one.
+    get _entity() {
+      const allowed = this._meta?.players || [], ent = this._cfg.entity;
+      if (this._picked && (!allowed.length || allowed.includes(this._picked))) return this._picked;
+      if (ent && (!allowed.length || allowed.includes(ent))) return ent;
+      return allowed[0] || ent || "";
+    }
 
     _build() {
       const c = this._cfg;
@@ -430,9 +437,17 @@
     set hass(hass) {
       this._hass = hass;
       if (!this._el) return;
-      if (!this._metaLoading && (this._cfg.show_playlists || this._cfg.show_player_picker || this._cfg.show_radio || !this._cfg.entity)) {
+      // Re-read the integration's players, playlists and stations every minute (one shared request per page).
+      if (!this._metaLoading && Date.now() - (this._metaAt || 0) > 60000) {
         this._metaLoading = true;
-        loadMeta(hass).then((m) => { this._meta = m; this._st = undefined; this._renderMeta(); this.hass = this._hass; });
+        this._metaAt = Date.now();
+        loadMeta(hass).then((m) => {
+          this._meta = m;
+          this._metaLoading = false;
+          this._st = undefined;
+          this._renderMeta();
+          this.hass = this._hass;
+        });
       }
       const st = hass.states[this._entity];
       if (st === this._st) return; // nothing changed for this card

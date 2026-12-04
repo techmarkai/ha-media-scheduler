@@ -54,6 +54,12 @@ Options: `name`, `icon`, `layout` (normal/minimal), `color`, `show_art`, `art_ba
 The folder button browses only the integration's media folder; tap a file to play it, or **Play all** for a folder. **Select** (tick icon) builds a playlist across folders: tick tracks, then **Play** (replaces the queue) or **Queue** (adds after what is playing); the browser hides once playback starts or after `browse_timeout` seconds of no use. Tapping the card itself does nothing (no more-info).
 Controls appear only when the player supports them. 
 
+## Players stay in sync
+
+The cards and schedules follow the integration's **Allowed players**. A card whose player is no longer allowed
+switches to the first allowed one (cards re-read players, playlists and stations every minute), and schedules on
+a removed player are moved to the first allowed player when the options are saved.
+
 ## Radio
 
 Both cards have a **Radio** button (card option *Radio stations*). It lists the built-in stations with their

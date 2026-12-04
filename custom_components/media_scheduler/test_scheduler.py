@@ -255,6 +255,21 @@ def test_radio():
     assert len(calls) == 1
 
 
+
+def test_reassign_players():
+    """Removing a player from the allowed list moves its schedules to the first allowed one."""
+    m = scheduler.ScheduleManager.__new__(scheduler.ScheduleManager)
+    m.schedules = {"a": {"name": "a", "media_player": "media_player.old"},
+                   "b": {"name": "b", "media_player": "media_player.keep"}}
+    m.allowed = []
+    assert not m._reassign_players()
+    m.allowed = ["media_player.new", "media_player.keep"]
+    assert m._reassign_players()
+    assert m.schedules["a"]["media_player"] == "media_player.new"
+    assert m.schedules["b"]["media_player"] == "media_player.keep"
+    assert not m._reassign_players()
+
+
 def test_sequencer():
     """Players that cannot queue: one item at a time, advanced by player events."""
     from datetime import timedelta
@@ -473,6 +488,7 @@ if __name__ == "__main__":
         test_build_queue()
         test_music_assistant_one_call(root)
         test_radio()
+        test_reassign_players()
         test_sequencer()
         test_announcement_resumes()
         test_resume(root)

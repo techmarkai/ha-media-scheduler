@@ -359,6 +359,8 @@ class ScheduleManager:
         data = await self._store.async_load() or {}
         for item in data.get("schedules", []):
             self.schedules[item["id"]] = item
+        if self._reassign_players():
+            await self._async_save()
         for schedule_id in list(self.schedules):
             self._arm(schedule_id)
         saved = (await self._seq_store.async_load() or {}).get("seqs", [])
@@ -420,6 +422,19 @@ class ScheduleManager:
                 await seq.start()  # the track ended while HA was down: carry on
                 _LOGGER.info("Resumed sequence on %s with item %d/%d", player, seq.idx + 1, len(files))
         self._persist_seqs()
+
+    def _reassign_players(self) -> bool:
+        """Schedules on a player the integration no longer allows move to its first allowed player."""
+        if not self.allowed:
+            return False
+        moved = False
+        for sch in self.schedules.values():
+            if sch.get("media_player") not in self.allowed:
+                _LOGGER.warning("Schedule %s: %s is no longer allowed, moved to %s",
+                                sch.get("name"), sch.get("media_player"), self.allowed[0])
+                sch["media_player"] = self.allowed[0]
+                moved = True
+        return moved
 
     async def _async_save(self) -> None:
         await self._store.async_save({"schedules": list(self.schedules.values())})
