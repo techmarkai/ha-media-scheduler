@@ -17,11 +17,13 @@
         "description": "Folder that schedules play from and the panel manages. Pick local disk (/media/...) or an Additional/Network storage share added in Settings → System → Storage with usage **Media** (it appears as /media/<name>). It must be inside one of: {dirs}. Existing schedules keep their file paths relative to the folder, so re-check them after a change.",
         "data": {
           "media_root": "Folder",
-          "players": "Allowed players"
+          "players": "Allowed players",
+          "radio_stations": "Radio stations"
         },
         "data_description": {
           "media_root": "Folder schedules play from and the panel manages.",
-          "players": "Only these players appear in the panel (Player tab and schedules) and can be played to. Leave empty to allow every media player."
+          "players": "Only these players appear in the panel (Player tab and schedules) and can be played to. Leave empty to allow every media player.",
+          "radio_stations": "Stations offered in the player cards' Radio list. Untick all to switch radio off."
         }
       }
     },

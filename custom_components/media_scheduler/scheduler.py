@@ -15,6 +15,7 @@ from homeassistant.helpers.event import async_track_point_in_time, async_track_s
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .radio import BY_ID
 from .const import (
     FEATURE_MEDIA_ENQUEUE,
     FEATURE_REPEAT_SET,
@@ -346,6 +347,7 @@ class ScheduleManager:
         self._unsub: dict[str, object] = {}
         # Players chosen in the integration options; empty means any player.
         self.allowed: list[str] = []
+        self.radio: list[str] = []  # enabled built-in station ids
         self._seq: dict[str, Sequencer] = {}
         self._seq_store = Store(hass, 1, SEQ_STORAGE_KEY)
 
@@ -526,6 +528,23 @@ class ScheduleManager:
         schedule = self.schedules.get(schedule_id)
         if schedule:
             await self.async_play(schedule)
+
+    async def async_play_radio(self, data: dict) -> str:
+        """Play an enabled built-in radio station; it replaces whatever was playing."""
+        player = str(data.get("media_player") or "").strip()
+        if not player.startswith("media_player.") or self.hass.states.get(player) is None:
+            raise ValueError("Pick a media player")
+        self.check_player(player)
+        station = BY_ID.get(str(data.get("station") or ""))
+        if station is None or station["id"] not in self.radio:
+            raise ValueError("Unknown or disabled radio station")
+        self._cancel_seq(player)
+        await self.hass.services.async_call(
+            "media_player", "play_media",
+            {"entity_id": player, "media_content_id": station["url"], "media_content_type": "music"},
+            blocking=True,
+        )
+        return station["name"]
 
     async def async_play_now(self, data: dict) -> int:
         """Play files on a player right away (the panel's Player tab)."""

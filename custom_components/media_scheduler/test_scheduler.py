@@ -227,6 +227,34 @@ def test_music_assistant_one_call(root):
     assert enq == ["replace", "add", "add"]
 
 
+
+def test_radio():
+    """Only enabled stations play, only on allowed players, and a running sequence is cancelled."""
+    import asyncio
+    calls, cancelled = [], []
+
+    class Services:
+        async def async_call(self, domain, service, data, blocking=False):
+            calls.append(data)
+
+    m = scheduler.ScheduleManager.__new__(scheduler.ScheduleManager)
+    m.hass = types.SimpleNamespace(services=Services(), states=types.SimpleNamespace(get=lambda e: object()))
+    m.allowed, m.radio = ["media_player.amp"], ["lo_lush"]
+    m._cancel_seq = cancelled.append
+    play = lambda d: asyncio.run(m.async_play_radio(d))
+    assert play({"media_player": "media_player.amp", "station": "lo_lush"}) == "SomaFM Lush"
+    assert calls[-1]["media_content_id"] == scheduler.BY_ID["lo_lush"]["url"] and cancelled == ["media_player.amp"]
+    for bad in ({"media_player": "media_player.amp", "station": "jo_mazaj"},   # disabled
+                {"media_player": "media_player.amp", "station": "nope"},       # unknown
+                {"media_player": "media_player.other", "station": "lo_lush"}): # not allowed
+        try:
+            play(bad)
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert len(calls) == 1
+
+
 def test_sequencer():
     """Players that cannot queue: one item at a time, advanced by player events."""
     from datetime import timedelta
@@ -444,6 +472,7 @@ if __name__ == "__main__":
         test_validate()
         test_build_queue()
         test_music_assistant_one_call(root)
+        test_radio()
         test_sequencer()
         test_announcement_resumes()
         test_resume(root)

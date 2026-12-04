@@ -120,6 +120,9 @@
     background: rgba(var(--rgb-primary-text-color, 0,0,0), .06); }
   .selbar .go { color: var(--text-primary-color, #fff); background: var(--ms-accent); }
   .selbar button[disabled] { opacity: .4; pointer-events: none; }
+  .item img.logo { flex: none; width: 30px; height: 30px; border-radius: 8px; object-fit: contain; background: #fff; }
+  .item.now { background: color-mix(in srgb, var(--ms-accent) 14%, transparent); font-weight: 600; }
+  .grp { padding: 8px 8px 2px; font-size: 11px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--secondary-text-color); }
   .empty-list { padding: 12px 8px; font-size: 12px; color: var(--secondary-text-color); }
   @media (prefers-reduced-motion: reduce) { .eq i, .bg, .slider .fill { animation: none; transition: none; } }
   `;
@@ -166,6 +169,7 @@
                 { name: "show_playlists", selector: { boolean: {} } },
                 { name: "show_player_picker", selector: { boolean: {} } },
                 { name: "show_browse", selector: { boolean: {} } },
+                { name: "show_radio", selector: { boolean: {} } },
               ],
             }],
           },
@@ -175,7 +179,7 @@
         computeLabel: (s) => ({
           entity: "Player (empty = first allowed player)", name: "Name", icon: "Icon", layout: "Layout", color: "Accent colour",
           show_art: "Album art", art_background: "Art backdrop", show_progress: "Progress bar", show_volume: "Volume slider",
-          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker", show_browse: "Media browser", browse_timeout: "Media browser auto-hide (0 = never)",
+          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker", show_browse: "Media browser", show_radio: "Radio stations", browse_timeout: "Media browser / radio auto-hide (0 = never)",
           volume_step: "Volume step",
         }[s.name]),
       };
@@ -194,6 +198,7 @@
         show_playlists: !mini,
         show_player_picker: false,
         show_browse: true,
+        show_radio: true,
         browse_timeout: 30,
         volume_step: 5,
         ...config,
@@ -235,6 +240,7 @@
             <div class="sub"><span id="sub"></span><span class="eq"><i></i><i></i><i></i></span></div>
           </div>
           <select class="pick" id="pick" hidden aria-label="Player"></select>
+          <button class="ctl" id="radioBtn" aria-label="Radio" title="Radio" hidden>${icon("mdi:radio")}</button>
           <button class="ctl" id="browseBtn" aria-label="Browse media" title="Browse media">${icon("mdi:folder-music-outline")}</button>
           ${mini ? `<button class="ctl" id="stop" aria-label="Stop" title="Stop">${icon("mdi:stop")}</button>
           <button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>` : ""}
@@ -271,6 +277,7 @@
           </div>
           <div class="list" id="list"></div>
         </div>
+        <div class="browse" id="radio" hidden><div class="list" id="rlist"></div></div>
         <div class="warn" id="warn" hidden></div>
       </ha-card>`;
       const $ = (id) => this.shadowRoot.getElementById(id);
@@ -282,6 +289,7 @@
         chips: $("chips"), warn: $("warn"), browseBtn: $("browseBtn"), browse: $("browse"), up: $("up"),
         path: $("path"), playAll: $("playAll"), list: $("list"), selBtn: $("selBtn"), selbar: $("selbar"),
         selN: $("selN"), selClear: $("selClear"), selQueue: $("selQueue"), selPlay: $("selPlay"),
+        radioBtn: $("radioBtn"), radio: $("radio"), rlist: $("rlist"),
       };
       this._el.vol.hidden = !c.show_volume;
       if (this._el.prog) this._el.prog.hidden = !c.show_progress;
@@ -301,8 +309,20 @@
         this.addEventListener(t, (ev) => ev.stopPropagation());
       }
       e.browseBtn.hidden = !this._cfg.show_browse;
+      e.radioBtn.addEventListener("click", () => {
+        const open = e.radio.hidden;
+        this._closeBrowse();
+        if (!open) return;
+        e.radio.hidden = false;
+        e.radioBtn.classList.add("on");
+        this._markRadio();
+        this._armBrowse();
+      });
+      for (const t of ["pointerdown", "wheel", "keydown"]) e.radio.addEventListener(t, () => this._armBrowse(), { passive: true });
+      e.rlist.addEventListener("scroll", () => this._armBrowse(), { passive: true });
       e.browseBtn.addEventListener("click", () => {
         if (!e.browse.hidden) { this._closeBrowse(); return; }
+        this._closeBrowse();
         e.browse.hidden = false;
         e.browseBtn.classList.add("on");
         this._openFolder(this._folder || "");
@@ -410,7 +430,7 @@
     set hass(hass) {
       this._hass = hass;
       if (!this._el) return;
-      if (!this._metaLoading && (this._cfg.show_playlists || this._cfg.show_player_picker || !this._cfg.entity)) {
+      if (!this._metaLoading && (this._cfg.show_playlists || this._cfg.show_player_picker || this._cfg.show_radio || !this._cfg.entity)) {
         this._metaLoading = true;
         loadMeta(hass).then((m) => { this._meta = m; this._st = undefined; this._renderMeta(); this.hass = this._hass; });
       }
@@ -454,6 +474,52 @@
         });
         return b;
       }));
+      this._renderRadio();
+    }
+
+    // Built-in stations the integration has enabled, grouped, with their logos.
+    _renderRadio() {
+      const e = this._el, list = this._meta?.radio || [];
+      e.radioBtn.hidden = !(this._cfg.show_radio && list.length);
+      if (e.radioBtn.hidden) { e.radio.hidden = true; return; }
+      const rows = [];
+      let grp = null;
+      for (const s of list) {
+        if (s.group !== grp) { grp = s.group; rows.push(Object.assign(document.createElement("div"), { className: "grp", textContent: grp })); }
+        const b = this._row("mdi:radio", s.name, s.name_ar, async () => {
+          b.classList.add("busy");
+          try {
+            await this._hass.callApi("POST", "media_scheduler/radio", { media_player: this._entity, station: s.id });
+            this._toast(`📻 ${s.name}`);
+            this._closeBrowse();
+          } catch (err) {
+            this._toast(err?.body?.error || err?.error || "Could not play this station");
+          }
+          b.classList.remove("busy");
+        });
+        b.dataset.id = s.id;
+        if (s.logo) {
+          const img = Object.assign(document.createElement("img"), { className: "logo", alt: "", loading: "lazy", decoding: "async", referrerPolicy: "no-referrer" });
+          img.onerror = () => img.replaceWith(Object.assign(document.createElement("ha-icon"), { icon: "mdi:radio" }));
+          img.src = s.logo;
+          b.firstElementChild.replaceWith(img);
+        }
+        rows.push(b);
+      }
+      e.rlist.replaceChildren(...rows);
+    }
+
+    // The station playing on this player, if it is one of ours.
+    _station() {
+      const a = this._st?.attributes;
+      if (!a) return null;
+      const id = `${a.media_content_id || ""} ${a.media_title || ""}`;
+      return (this._meta?.radio || []).find((s) => id.includes(s.url)) || null;
+    }
+
+    _markRadio() {
+      const now = this._station()?.id;
+      for (const b of this._el.rlist.querySelectorAll(".item")) b.classList.toggle("now", b.dataset.id === now);
     }
 
     _base(p) { return p.slice(p.lastIndexOf("/") + 1); }
@@ -461,13 +527,14 @@
     _armBrowse() {
       clearTimeout(this._browseTimer);
       const s = Number(this._cfg.browse_timeout);
-      if (!this._el.browse.hidden && s > 0) this._browseTimer = setTimeout(() => this._closeBrowse(), s * 1000);
+      if (!(this._el.browse.hidden && this._el.radio.hidden) && s > 0) this._browseTimer = setTimeout(() => this._closeBrowse(), s * 1000);
     }
 
     _closeBrowse() {
       clearTimeout(this._browseTimer);
-      this._el.browse.hidden = true;
+      this._el.browse.hidden = this._el.radio.hidden = true;
       this._el.browseBtn.classList.remove("on");
+      this._el.radioBtn.classList.remove("on");
     }
 
     _setSelect(sel) {
@@ -576,15 +643,18 @@
       const on = !["off", "unavailable", "unknown", "standby"].includes(st.state);
       const playing = st.state === "playing";
       const name = c.name || a.friendly_name || this._entity;
-      const track = clean(a.media_title);
-      const artist = clean(a.media_artist || a.media_album_name || a.app_name);
+      const sta = this._station();
+      const live = sta && a.media_title && !a.media_title.includes("://") && a.media_title !== sta.name ? a.media_title : "";
+      const track = sta ? sta.name : clean(a.media_title);
+      if (!e.radio.hidden) this._markRadio();
+      const artist = sta ? live || sta.name_ar || "Live radio" : clean(a.media_artist || a.media_album_name || a.app_name);
       e.card.classList.toggle("off", !playing);
       e.title.textContent = track && on ? track : name;
       const stateTxt = this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state;
       e.sub.textContent = track && on ? [artist, c.layout === "minimal" ? "" : name].filter(Boolean).join(" · ") || stateTxt : stateTxt;
 
       // art / icon
-      const pic = c.show_art && on ? a.entity_picture_local || a.entity_picture : "";
+      const pic = c.show_art && on ? (sta && sta.logo) || a.entity_picture_local || a.entity_picture : "";
       if (pic !== this._pic) {
         this._pic = pic;
         e.shape.classList.toggle("art", !!pic);

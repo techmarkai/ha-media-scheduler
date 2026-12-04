@@ -4,6 +4,7 @@ STORAGE_VERSION = 1
 
 CONF_MEDIA_ROOT = "media_root"
 CONF_PLAYERS = "players"
+CONF_RADIO = "radio_stations"  # enabled station ids; absent = all, empty = radio off
 
 # Default folder; changeable in the integration options. Files may ONLY come
 # from the configured folder. Everything else is rejected.

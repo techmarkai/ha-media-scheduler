@@ -54,6 +54,19 @@ Options: `name`, `icon`, `layout` (normal/minimal), `color`, `show_art`, `art_ba
 The folder button browses only the integration's media folder; tap a file to play it, or **Play all** for a folder. **Select** (tick icon) builds a playlist across folders: tick tracks, then **Play** (replaces the queue) or **Queue** (adds after what is playing); the browser hides once playback starts or after `browse_timeout` seconds of no use. Tapping the card itself does nothing (no more-info).
 Controls appear only when the player supports them. 
 
+## Radio
+
+Both cards have a **Radio** button (card option *Radio stations*). It lists the built-in stations with their
+logos; tap one to play it on the card's player (it replaces whatever is playing and ends a running playlist).
+While a station plays, the card shows its name, logo and, when the stream sends it, the current song.
+
+Built in: 23 Jordanian stations (Jordan Radio, Amman FM, Radio Jordan, Holy Quran Radio, Mazaj, Hayat, Husna,
+Hala, Rotana, Fann, Yaqeen, Mood, Watar, Nai, Bliss, Jeish, Noon, Play 99.5, Dahab, Ain, Al-Balad, Fusha,
+Yarmouk) and 5 worldwide 24/7 lounge stations (SomaFM Groove Salad, Secret Agent and Lush, Jazz Radio Lounge,
+Klassik Radio Lounge). **Settings → Devices & services → Media Scheduler → Configure → Radio stations** picks
+which ones the cards offer; untick all to switch radio off. Streams and logos are each station's own public
+URLs (logos are linked, not bundled), so a station that changes its stream may stop working until an update.
+
 ## Players that cannot queue (LinkPlay and others)
 
 Some players (LinkPlay amplifiers, many DLNA/UPnP renderers) take one track at a time. For these Media Scheduler runs

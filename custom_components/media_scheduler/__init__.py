@@ -17,8 +17,8 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONF_MEDIA_ROOT, CONF_PLAYERS, DOMAIN, MEDIA_ROOT
-from . import media
+from .const import CONF_MEDIA_ROOT, CONF_PLAYERS, CONF_RADIO, DOMAIN, MEDIA_ROOT
+from . import media, radio
 from .media import (
     CHUNK,
     MAX_UPLOAD_BYTES,
@@ -63,6 +63,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     manager = ScheduleManager(hass)
     manager.allowed = list(entry.options.get(CONF_PLAYERS, []))
+    manager.radio = [i for i in entry.options.get(CONF_RADIO, list(radio.BY_ID)) if i in radio.BY_ID]
     await manager.async_load()
     hass.data[DOMAIN] = manager
 
@@ -76,7 +77,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data.get(f"{DOMAIN}_http"):
         hass.data[f"{DOMAIN}_http"] = True
         for view in (MediaFilesView, MediaFolderView, MediaUploadView,
-                     MediaDeleteView, SchedulesView, ScheduleView, PlayView, CardView):
+                     MediaDeleteView, SchedulesView, ScheduleView, PlayView, RadioView, CardView):
             hass.http.register_view(view)
         await hass.http.async_register_static_paths(
             [StaticPathConfig(PANEL_URL, panel_dir, cache_headers=False)]
@@ -286,8 +287,24 @@ class PlayView(HomeAssistantView):
         return self.json({"queued": played})
 
 
+class RadioView(HomeAssistantView):
+    """Play one of the enabled built-in radio stations."""
+
+    url = "/api/media_scheduler/radio"
+    name = "api:media_scheduler:radio"
+
+    async def post(self, request):
+        manager = request.app["hass"].data[DOMAIN]
+        try:
+            data = await request.json()
+            station = await manager.async_play_radio(data)
+        except ValueError as err:
+            return self.json({"error": str(err)}, status_code=400)
+        return self.json({"playing": station})
+
+
 class CardView(HomeAssistantView):
-    """What the Lovelace cards need in one small request: allowed players, playlists."""
+    """What the Lovelace cards need in one small request: allowed players, playlists, radio."""
 
     url = "/api/media_scheduler/card"
     name = "api:media_scheduler:card"
@@ -300,6 +317,7 @@ class CardView(HomeAssistantView):
                 {k: s.get(k) for k in ("id", "name", "files", "shuffle", "volume", "enabled")}
                 for s in manager.as_list()
             ],
+            "radio": [s for s in radio.STATIONS if s["id"] in manager.radio],
         })
 
 
