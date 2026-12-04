@@ -5,7 +5,12 @@ import logging
 import os
 
 from homeassistant.components.http import HomeAssistantView, StaticPathConfig
-from homeassistant.components.frontend import async_register_built_in_panel, async_remove_panel
+from homeassistant.components.frontend import (
+    add_extra_js_url,
+    async_register_built_in_panel,
+    async_remove_panel,
+    remove_extra_js_url,
+)
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
@@ -71,7 +76,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not hass.data.get(f"{DOMAIN}_http"):
         hass.data[f"{DOMAIN}_http"] = True
         for view in (MediaFilesView, MediaFolderView, MediaUploadView,
-                     MediaDeleteView, SchedulesView, ScheduleView, PlayView):
+                     MediaDeleteView, SchedulesView, ScheduleView, PlayView, CardView):
             hass.http.register_view(view)
         await hass.http.async_register_static_paths(
             [StaticPathConfig(PANEL_URL, panel_dir, cache_headers=False)]
@@ -81,6 +86,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     version = int(
         await hass.async_add_executor_job(os.path.getmtime, os.path.join(panel_dir, "panel.js"))
     )
+    # Lovelace cards load on every dashboard; no manual resource needed.
+    cards_v = int(
+        await hass.async_add_executor_job(os.path.getmtime, os.path.join(panel_dir, "cards.js"))
+    )
+    cards_url = f"{PANEL_URL}/cards.js?v={cards_v}"
+    add_extra_js_url(hass, cards_url)
+    entry.async_on_unload(lambda: remove_extra_js_url(hass, cards_url))
     async_register_built_in_panel(
         hass,
         component_name="custom",
@@ -272,6 +284,23 @@ class PlayView(HomeAssistantView):
         except ValueError as err:
             return self.json({"error": str(err)}, status_code=400)
         return self.json({"queued": played})
+
+
+class CardView(HomeAssistantView):
+    """What the Lovelace cards need in one small request: allowed players, playlists."""
+
+    url = "/api/media_scheduler/card"
+    name = "api:media_scheduler:card"
+
+    async def get(self, request):
+        manager = request.app["hass"].data[DOMAIN]
+        return self.json({
+            "players": manager.allowed,
+            "playlists": [
+                {k: s.get(k) for k in ("id", "name", "files", "shuffle", "volume", "enabled")}
+                for s in manager.as_list()
+            ],
+        })
 
 
 class SchedulesView(HomeAssistantView):

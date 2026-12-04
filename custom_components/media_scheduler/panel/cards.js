@@ -1,0 +1,471 @@
+/* Media Scheduler Lovelace cards — mushroom-style player cards.
+ *   custom:media-scheduler-card       normal / flagship player
+ *   custom:media-scheduler-mini-card  one-row minimal player
+ * Plain custom elements: DOM is built once per config and patched on state
+ * change, so a dashboard full of them stays cheap on wall tablets and phones. */
+(() => {
+  if (customElements.get("media-scheduler-card")) return;
+
+  const F = { PAUSE: 1, SEEK: 2, VOLUME_SET: 4, MUTE: 8, PREV: 16, NEXT: 32, STOP: 4096, PLAY: 16384, SHUFFLE: 32768, REPEAT: 262144 };
+  const REPEAT_NEXT = { off: "all", all: "one", one: "off" };
+  const REPEAT_ICON = { off: "mdi:repeat-off", all: "mdi:repeat", one: "mdi:repeat-once" };
+
+  // One shared, short-lived fetch for every card on the page.
+  let meta = null;
+  let metaAt = 0;
+  const loadMeta = (hass, force) => {
+    if (!meta || force || Date.now() - metaAt > 60000) {
+      metaAt = Date.now();
+      meta = hass.callApi("GET", "media_scheduler/card").catch(() => ({ players: [], playlists: [] }));
+    }
+    return meta;
+  };
+
+  const fmt = (s) => {
+    if (!isFinite(s) || s < 0) return "0:00";
+    s = Math.floor(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+  };
+  // HA theme colour names (red, amber, …) or any CSS colour.
+  const cssColor = (c) => (!c ? "var(--primary-color)" : c === "gold" ? "#c8a96a" : /^[a-z-]+$/.test(c) ? `var(--${c}-color, ${c})` : c);
+
+  const CSS = `
+  :host { --ms-accent: var(--primary-color); display: block; }
+  ha-card { position: relative; overflow: hidden; height: 100%; box-sizing: border-box;
+    padding: var(--ms-pad, 12px); display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+  .bg { position: absolute; inset: -24px; background: center / cover no-repeat; filter: blur(30px) saturate(1.4);
+    opacity: .32; transform: scale(1.15); pointer-events: none; transition: background-image .4s; }
+  .bg[hidden] { display: none; }
+  .row { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .shape { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--ms-accent) 20%, transparent); color: var(--ms-accent); overflow: hidden;
+    cursor: pointer; }
+  .shape img { width: 100%; height: 100%; object-fit: cover; }
+  .shape.art { border-radius: 12px; background: var(--secondary-background-color); }
+  .normal .shape.art { width: 64px; height: 64px; border-radius: 14px; }
+  .info { flex: 1; min-width: 0; cursor: pointer; }
+  .title, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title { font-weight: 600; font-size: 14px; line-height: 20px; color: var(--primary-text-color); }
+  .normal .title { font-size: 16px; line-height: 22px; }
+  .sub { font-size: 12px; line-height: 16px; color: var(--secondary-text-color); }
+  button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; cursor: pointer;
+    -webkit-tap-highlight-color: transparent; }
+  button:focus-visible, .slider:focus-visible, .bar:focus-visible { outline: 2px solid var(--ms-accent); outline-offset: 2px; }
+  .ctl { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center;
+    color: var(--primary-text-color); background: rgba(var(--rgb-primary-text-color, 0,0,0), .05); transition: background .15s, transform .1s; }
+  .ctl:active { transform: scale(.94); }
+  .ctl.on { color: var(--ms-accent); background: color-mix(in srgb, var(--ms-accent) 18%, transparent); }
+  .ctl.main { color: var(--text-primary-color, #fff); background: var(--ms-accent); }
+  .normal .ctl.main { width: 52px; height: 52px; border-radius: 16px; --mdc-icon-size: 30px; }
+  .ctl[disabled] { opacity: .35; pointer-events: none; }
+  [hidden] { display: none !important; }
+  .controls { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .pick { flex: none; max-width: 40%; font: inherit; font-size: 12px; color: var(--primary-text-color);
+    background: rgba(var(--rgb-primary-text-color, 0,0,0), .06); border: 0; border-radius: 10px; padding: 6px 8px; }
+  .prog { position: relative; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px;
+    font-size: 11px; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+  .bar { position: relative; height: 6px; border-radius: 3px; background: rgba(var(--rgb-primary-text-color, 0,0,0), .1); touch-action: none; }
+  .bar.seek { cursor: pointer; }
+  .bar .fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: inherit; background: var(--ms-accent); }
+  .vol { position: relative; display: flex; align-items: center; gap: 8px; }
+  .slider { position: relative; flex: 1; height: 40px; border-radius: 12px; overflow: hidden; cursor: pointer; touch-action: none;
+    background: color-mix(in srgb, var(--ms-accent) 20%, transparent); user-select: none; -webkit-user-select: none; }
+  .mini .slider { height: 32px; border-radius: 10px; }
+  .slider .fill { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--ms-accent); transition: width .18s ease-out; }
+  .slider.drag .fill { transition: none; }
+  .slider .pct { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); font-size: 12px; font-weight: 600;
+    color: var(--primary-text-color); font-variant-numeric: tabular-nums; }
+  .chips { position: relative; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 2px; }
+  .chips::-webkit-scrollbar { display: none; }
+  .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 16px;
+    font-size: 12px; font-weight: 500; background: rgba(var(--rgb-primary-text-color, 0,0,0), .06); --mdc-icon-size: 16px; }
+  .chip:active { transform: scale(.96); }
+  .chip.busy { opacity: .5; }
+  .eq { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; margin-left: 4px; }
+  .eq i { width: 3px; background: var(--ms-accent); border-radius: 1px; animation: eq 1s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -.3s; } .eq i:nth-child(3) { animation-delay: -.6s; }
+  @keyframes eq { 0%,100% { height: 3px; } 50% { height: 12px; } }
+  .off .eq { display: none; }
+  .warn { color: var(--error-color); font-size: 13px; }
+  @media (prefers-reduced-motion: reduce) { .eq i, .bg, .slider .fill { animation: none; transition: none; } }
+  `;
+
+  const icon = (i) => `<ha-icon icon="${String(i).replace(/[^\w:-]/g, "")}"></ha-icon>`;
+
+  class MediaSchedulerCard extends HTMLElement {
+    static get layout() { return "normal"; }
+
+    static getStubConfig(hass) {
+      const ent = Object.keys(hass.states).find((e) => e.startsWith("media_player."));
+      return { entity: ent || "" };
+    }
+
+    static getConfigForm() {
+      return {
+        schema: [
+          { name: "entity", selector: { entity: { domain: "media_player" } } },
+          {
+            type: "grid", name: "", schema: [
+              { name: "name", selector: { text: {} } },
+              { name: "icon", selector: { icon: {} } },
+              { name: "layout", selector: { select: { mode: "dropdown", options: [
+                { value: "normal", label: "Normal" }, { value: "minimal", label: "Minimal" }] } } },
+              { name: "color", selector: { ui_color: { include_none: true } } },
+            ],
+          },
+          {
+            type: "expandable", name: "", title: "Show", icon: "mdi:eye-outline", schema: [{
+              type: "grid", name: "", schema: [
+                { name: "show_art", selector: { boolean: {} } },
+                { name: "art_background", selector: { boolean: {} } },
+                { name: "show_progress", selector: { boolean: {} } },
+                { name: "show_volume", selector: { boolean: {} } },
+                { name: "show_shuffle_repeat", selector: { boolean: {} } },
+                { name: "show_playlists", selector: { boolean: {} } },
+                { name: "show_player_picker", selector: { boolean: {} } },
+              ],
+            }],
+          },
+          { name: "volume_step", selector: { number: { min: 1, max: 20, mode: "box", unit_of_measurement: "%" } } },
+        ],
+        computeLabel: (s) => ({
+          entity: "Player (empty = first allowed player)", name: "Name", icon: "Icon", layout: "Layout", color: "Accent colour",
+          show_art: "Album art", art_background: "Art backdrop", show_progress: "Progress bar", show_volume: "Volume slider",
+          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker",
+          volume_step: "Volume step",
+        }[s.name]),
+      };
+    }
+
+    setConfig(config) {
+      if (!config) throw new Error("Invalid configuration");
+      const mini = (config.layout || this.constructor.layout) === "minimal";
+      this._cfg = {
+        layout: mini ? "minimal" : "normal",
+        show_art: true,
+        art_background: !mini,
+        show_progress: !mini,
+        show_volume: !mini,
+        show_shuffle_repeat: !mini,
+        show_playlists: !mini,
+        show_player_picker: false,
+        volume_step: 5,
+        ...config,
+      };
+      this._cfg.layout = mini ? "minimal" : "normal";
+      this._picked = null;
+      this._st = undefined;
+      this._pic = undefined;
+      this._metaLoading = false;
+      this._build();
+      if (this._hass) this.hass = this._hass;
+    }
+
+    getCardSize() { return this._cfg?.layout === "minimal" ? 1 : 4; }
+
+    getGridOptions() {
+      return this._cfg?.layout === "minimal"
+        ? { columns: 6, rows: this._cfg.show_volume ? 2 : 1, min_columns: 4, min_rows: 1 }
+        : { columns: 12, rows: "auto", min_columns: 6 };
+    }
+
+    get _entity() { return this._picked || this._cfg.entity || this._meta?.players?.[0] || ""; }
+
+    _build() {
+      const c = this._cfg;
+      const mini = c.layout === "minimal";
+      if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+      this.style.setProperty("--ms-accent", cssColor(c.color));
+      this.shadowRoot.innerHTML = `<style>${CSS}</style>
+      <ha-card class="${mini ? "mini" : "normal"}">
+        <div class="bg" hidden></div>
+        <div class="row">
+          <div class="shape" id="shape" title="Details">${icon(c.icon || "mdi:speaker")}</div>
+          <div class="info" id="info">
+            <div class="title" id="title"></div>
+            <div class="sub"><span id="sub"></span><span class="eq"><i></i><i></i><i></i></span></div>
+          </div>
+          <select class="pick" id="pick" hidden aria-label="Player"></select>
+          ${mini ? `<button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>` : ""}
+        </div>
+        ${mini ? "" : `
+        <div class="prog" id="prog"><span id="pos">0:00</span><div class="bar" id="bar" role="slider" aria-label="Position" tabindex="-1"><div class="fill"></div></div><span id="dur">0:00</span></div>
+        <div class="controls">
+          <button class="ctl" id="shuffle" aria-label="Shuffle">${icon("mdi:shuffle-variant")}</button>
+          <button class="ctl" id="prev" aria-label="Previous">${icon("mdi:skip-previous")}</button>
+          <button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>
+          <button class="ctl" id="next" aria-label="Next">${icon("mdi:skip-next")}</button>
+          <button class="ctl" id="repeat" aria-label="Repeat">${icon("mdi:repeat-off")}</button>
+        </div>`}
+        <div class="vol" id="vol">
+          <button class="ctl" id="mute" aria-label="Mute">${icon("mdi:volume-high")}</button>
+          <div class="slider" id="slider" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100">
+            <div class="fill"></div><span class="pct" id="pct"></span>
+          </div>
+        </div>
+        <div class="chips" id="chips" hidden></div>
+        <div class="warn" id="warn" hidden></div>
+      </ha-card>`;
+      const $ = (id) => this.shadowRoot.getElementById(id);
+      this._el = {
+        card: this.shadowRoot.querySelector("ha-card"), bg: this.shadowRoot.querySelector(".bg"),
+        shape: $("shape"), info: $("info"), title: $("title"), sub: $("sub"), pick: $("pick"), play: $("play"),
+        prog: $("prog"), bar: $("bar"), pos: $("pos"), dur: $("dur"), shuffle: $("shuffle"), prev: $("prev"),
+        next: $("next"), repeat: $("repeat"), vol: $("vol"), mute: $("mute"), slider: $("slider"), pct: $("pct"),
+        chips: $("chips"), warn: $("warn"),
+      };
+      this._el.vol.hidden = !c.show_volume;
+      if (this._el.prog) this._el.prog.hidden = !c.show_progress;
+      this._wire();
+    }
+
+    _wire() {
+      const e = this._el;
+      const svc = (s, d = {}) => this._hass.callService("media_player", s, { entity_id: this._entity, ...d });
+      const more = () => this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: this._entity } }));
+      e.shape.addEventListener("click", more);
+      e.info.addEventListener("click", more);
+      e.play.addEventListener("click", () => {
+        const st = this._st;
+        if (!st) return;
+        const playing = st.state === "playing";
+        // optimistic flip; the next state push confirms it
+        e.play.firstElementChild.setAttribute("icon", playing ? "mdi:play" : "mdi:pause");
+        if (st.state === "off") svc("turn_on");
+        else if (playing && !(st.attributes.supported_features & F.PAUSE)) svc("media_stop");
+        else svc("media_play_pause");
+      });
+      e.prev?.addEventListener("click", () => svc("media_previous_track"));
+      e.next?.addEventListener("click", () => svc("media_next_track"));
+      e.shuffle?.addEventListener("click", () => svc("shuffle_set", { shuffle: !this._st?.attributes.shuffle }));
+      e.repeat?.addEventListener("click", () => svc("repeat_set", { repeat: REPEAT_NEXT[this._st?.attributes.repeat || "off"] }));
+      e.mute.addEventListener("click", () => svc("volume_mute", { is_volume_muted: !this._st?.attributes.is_volume_muted }));
+      e.pick.addEventListener("change", () => { this._picked = e.pick.value; this._st = undefined; this.hass = this._hass; });
+
+      // Volume: drag anywhere on the bar; throttled while dragging, exact on release.
+      let last = 0, timer = 0;
+      const send = (v) => svc("volume_set", { volume_level: Math.round(v) / 100 });
+      const at = (ev) => {
+        const r = e.slider.getBoundingClientRect();
+        return Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
+      };
+      const show = (v) => {
+        e.slider.firstElementChild.style.width = `${v}%`;
+        e.pct.textContent = `${Math.round(v)}%`;
+        e.slider.setAttribute("aria-valuenow", Math.round(v));
+      };
+      e.slider.addEventListener("pointerdown", (ev) => {
+        if (ev.button > 0) return;
+        e.slider.setPointerCapture(ev.pointerId);
+        e.slider.classList.add("drag");
+        this._drag = at(ev);
+        show(this._drag);
+      });
+      e.slider.addEventListener("pointermove", (ev) => {
+        if (this._drag == null) return;
+        this._drag = at(ev);
+        show(this._drag);
+        const now = Date.now();
+        clearTimeout(timer);
+        if (now - last > 250) { last = now; send(this._drag); }
+        else timer = setTimeout(() => { last = Date.now(); send(this._drag); }, 250);
+      });
+      const end = () => {
+        if (this._drag == null) return;
+        clearTimeout(timer);
+        send(this._drag);
+        e.slider.classList.remove("drag");
+        // keep the dragged value on screen until the player reports back
+        this._hold = Date.now() + 1500;
+        this._drag = null;
+      };
+      e.slider.addEventListener("pointerup", end);
+      e.slider.addEventListener("pointercancel", end);
+      e.slider.addEventListener("keydown", (ev) => {
+        const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[ev.key];
+        if (!d || !this._st) return;
+        ev.preventDefault();
+        const v = Math.max(0, Math.min(100, (this._st.attributes.volume_level || 0) * 100 + d * this._cfg.volume_step));
+        show(v);
+        this._hold = Date.now() + 1500;
+        send(v);
+      });
+
+      e.bar?.addEventListener("click", (ev) => {
+        const a = this._st?.attributes;
+        if (!a || !(a.supported_features & F.SEEK) || !a.media_duration) return;
+        const r = e.bar.getBoundingClientRect();
+        const pos = ((ev.clientX - r.left) / r.width) * a.media_duration;
+        svc("media_seek", { seek_position: Math.max(0, Math.round(pos)) });
+      });
+    }
+
+    set hass(hass) {
+      this._hass = hass;
+      if (!this._el) return;
+      if (!this._metaLoading && (this._cfg.show_playlists || this._cfg.show_player_picker || !this._cfg.entity)) {
+        this._metaLoading = true;
+        loadMeta(hass).then((m) => { this._meta = m; this._st = undefined; this._renderMeta(); this.hass = this._hass; });
+      }
+      const st = hass.states[this._entity];
+      if (st === this._st) return; // nothing changed for this card
+      this._st = st;
+      this._update();
+    }
+
+    _renderMeta() {
+      const m = this._meta, e = this._el, c = this._cfg;
+      const players = m.players || [];
+      e.pick.hidden = !(c.show_player_picker && players.length > 1);
+      if (!e.pick.hidden) {
+        e.pick.replaceChildren(...players.map((p) => {
+          const o = document.createElement("option");
+          o.value = p;
+          o.textContent = this._hass.states[p]?.attributes.friendly_name || p;
+          return o;
+        }));
+        e.pick.value = this._entity;
+      }
+      const lists = (m.playlists || []).filter((p) => p.files?.length);
+      e.chips.hidden = !(c.show_playlists && lists.length);
+      e.chips.replaceChildren(...lists.map((p) => {
+        const b = document.createElement("button");
+        b.className = "chip";
+        b.innerHTML = icon("mdi:playlist-play");
+        b.append(p.name);
+        b.addEventListener("click", async () => {
+          b.classList.add("busy");
+          try {
+            const r = await this._hass.callApi("POST", "media_scheduler/play", {
+              media_player: this._entity, files: p.files, shuffle: p.shuffle, volume: p.volume, repeat: "off",
+            });
+            this._toast(`“${p.name}” · ${r.queued} track${r.queued === 1 ? "" : "s"}`);
+          } catch (err) {
+            this._toast(err?.body?.error || err?.error || "Could not play this playlist");
+          }
+          b.classList.remove("busy");
+        });
+        return b;
+      }));
+    }
+
+    _toast(message) {
+      this.dispatchEvent(new CustomEvent("hass-notification", { bubbles: true, composed: true, detail: { message } }));
+    }
+
+    _update() {
+      const e = this._el, c = this._cfg, st = this._st;
+      if (!st) {
+        e.title.textContent = c.name || "Media Scheduler";
+        e.sub.textContent = this._entity ? `${this._entity} not found` : "Pick a player in the card settings";
+        e.card.classList.add("off");
+        e.bg.hidden = true;
+        for (const k of ["play", "prev", "next", "shuffle", "repeat", "mute"]) if (e[k]) e[k].disabled = true;
+        this._tick(false);
+        return;
+      }
+      const a = st.attributes, f = a.supported_features || 0;
+      const on = !["off", "unavailable", "unknown", "standby"].includes(st.state);
+      const playing = st.state === "playing";
+      const name = c.name || a.friendly_name || this._entity;
+      const track = a.media_title;
+      const artist = a.media_artist || a.media_album_name || a.app_name;
+      e.card.classList.toggle("off", !playing);
+      e.title.textContent = track && on ? track : name;
+      const stateTxt = this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state;
+      e.sub.textContent = track && on ? [artist, c.layout === "minimal" ? "" : name].filter(Boolean).join(" · ") || stateTxt : stateTxt;
+
+      // art / icon
+      const pic = c.show_art && on ? a.entity_picture_local || a.entity_picture : "";
+      if (pic !== this._pic) {
+        this._pic = pic;
+        e.shape.classList.toggle("art", !!pic);
+        e.shape.innerHTML = pic ? `<img alt="" loading="lazy" decoding="async">` : icon(c.icon || a.icon || (playing ? "mdi:speaker-play" : "mdi:speaker"));
+        if (pic) {
+          const img = e.shape.firstElementChild;
+          img.onerror = () => { e.shape.classList.remove("art"); e.shape.innerHTML = icon(c.icon || "mdi:speaker"); };
+          img.src = pic;
+        }
+        e.bg.hidden = !(pic && c.art_background && c.layout !== "minimal");
+        if (!e.bg.hidden) e.bg.style.backgroundImage = `url("${pic.replace(/"/g, "%22")}")`;
+      }
+
+      // transport
+      e.play.disabled = st.state === "unavailable";
+      e.play.firstElementChild.setAttribute("icon", st.state === "off" ? "mdi:power" : playing ? (f & F.PAUSE ? "mdi:pause" : "mdi:stop") : "mdi:play");
+      if (e.prev) {
+        e.prev.disabled = !on || !(f & F.PREV);
+        e.next.disabled = !on || !(f & F.NEXT);
+        e.shuffle.hidden = !c.show_shuffle_repeat || !(f & F.SHUFFLE);
+        e.repeat.hidden = !c.show_shuffle_repeat || !(f & F.REPEAT);
+        e.shuffle.classList.toggle("on", !!a.shuffle);
+        e.repeat.classList.toggle("on", !!a.repeat && a.repeat !== "off");
+        e.repeat.firstElementChild.setAttribute("icon", REPEAT_ICON[a.repeat || "off"]);
+        e.shuffle.disabled = e.repeat.disabled = !on;
+      }
+
+      // volume
+      e.vol.hidden = !c.show_volume || !(f & F.VOLUME_SET);
+      e.mute.hidden = !(f & F.MUTE);
+      e.mute.disabled = !on;
+      const vol = (a.volume_level || 0) * 100;
+      e.mute.classList.toggle("on", !!a.is_volume_muted);
+      e.mute.firstElementChild.setAttribute("icon", a.is_volume_muted ? "mdi:volume-off" : vol < 34 ? "mdi:volume-low" : vol < 67 ? "mdi:volume-medium" : "mdi:volume-high");
+      if (this._drag == null && !(this._hold > Date.now())) {
+        e.slider.firstElementChild.style.width = `${vol}%`;
+        e.pct.textContent = `${Math.round(vol)}%`;
+        e.slider.setAttribute("aria-valuenow", Math.round(vol));
+      }
+
+      // progress
+      if (e.prog) {
+        e.prog.hidden = !c.show_progress || !on || !a.media_duration;
+        e.bar.classList.toggle("seek", !!(f & F.SEEK));
+        e.dur.textContent = fmt(a.media_duration);
+      }
+      this._tick(playing);
+      this._progress();
+    }
+
+    _progress() {
+      const a = this._st?.attributes;
+      if (!this._el.prog || !a?.media_duration) return;
+      let pos = a.media_position || 0;
+      if (this._st.state === "playing" && a.media_position_updated_at) {
+        pos += (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000;
+      }
+      pos = Math.min(pos, a.media_duration);
+      this._el.bar.firstElementChild.style.width = `${(pos / a.media_duration) * 100}%`;
+      this._el.pos.textContent = fmt(pos);
+    }
+
+    _tick(run) {
+      run = run && this.isConnected && this._cfg.show_progress && this._cfg.layout !== "minimal";
+      if (run && !this._timer) this._timer = setInterval(() => this._progress(), 1000);
+      if (!run && this._timer) { clearInterval(this._timer); this._timer = 0; }
+    }
+
+    connectedCallback() { if (this._st) this._tick(this._st.state === "playing"); }
+
+    disconnectedCallback() { this._tick(false); }
+  }
+
+  class MediaSchedulerMiniCard extends MediaSchedulerCard {
+    static get layout() { return "minimal"; }
+  }
+
+  customElements.define("media-scheduler-card", MediaSchedulerCard);
+  customElements.define("media-scheduler-mini-card", MediaSchedulerMiniCard);
+
+  window.customCards = window.customCards || [];
+  window.customCards.push(
+    { type: "media-scheduler-card", name: "Media Scheduler Player", preview: true,
+      description: "Flagship player: art, progress, transport, volume and one-tap playlists.",
+      documentationURL: "https://github.com/techmarkai/ha-media-scheduler" },
+    { type: "media-scheduler-mini-card", name: "Media Scheduler Mini Player", preview: true,
+      description: "One-row minimal player with play/pause and an optional volume slider.",
+      documentationURL: "https://github.com/techmarkai/ha-media-scheduler" },
+  );
+  console.info("%c MEDIA-SCHEDULER-CARDS %c loaded", "background:#c8a96a;color:#111;font-weight:700", "");
+})();

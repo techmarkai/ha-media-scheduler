@@ -31,6 +31,28 @@ Put your audio/video files in `/media/media` (create the folder if needed).
 Requires HA's `media_source` to serve `/media` as `local` (the default when a
 `media_dirs` override isn't set).
 
+## Dashboard cards
+
+Installing the integration also adds two Lovelace cards, loaded on every dashboard automatically (no resource to add).
+In a dashboard: **Edit → Add card → search "Media Scheduler"**. Both have a visual editor.
+
+| Card | Use |
+|---|---|
+| **Media Scheduler Player** (`custom:media-scheduler-card`) | Art (optional blurred backdrop), track, progress/seek, shuffle · prev · play · next · repeat, volume slider, one-tap playlists |
+| **Media Scheduler Mini Player** (`custom:media-scheduler-mini-card`) | One row: art/icon, track, play/pause; optional volume slider |
+
+```yaml
+type: custom:media-scheduler-card
+entity: media_player.living_room   # empty = first allowed player
+color: amber                       # any HA colour name, "gold", or CSS colour
+show_player_picker: true           # switch between the allowed players
+show_playlists: true               # your schedules as one-tap chips
+```
+
+Options: `name`, `icon`, `layout` (normal/minimal), `color`, `show_art`, `art_background`, `show_progress`,
+`show_volume`, `show_shuffle_repeat`, `show_playlists`, `show_player_picker`, `volume_step`.
+Controls appear only when the player supports them. Tap the art or title for the more-info dialog.
+
 ## What the UI does
 
 - **Player tab** — play media right now: pick a player from the allowed list, search or browse the library, press ▶ on a track or tick several and *Play selection* / *Add to queue*. Big now-playing deck with artwork, seek, shuffle, previous / play-pause / stop / next, repeat (off / all / one), mute and volume.
