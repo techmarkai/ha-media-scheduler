@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 # Stub the Home Assistant modules scheduler.py imports at module level.
 for name in (
     "homeassistant",
+    "homeassistant.const",
     "homeassistant.core",
     "homeassistant.helpers",
     "homeassistant.helpers.event",
@@ -21,6 +22,10 @@ for name in (
     sys.modules.setdefault(name, types.ModuleType(name))
 sys.modules["homeassistant.core"].HomeAssistant = object
 sys.modules["homeassistant.core"].callback = lambda f: f
+sys.modules["homeassistant.core"].Context = lambda: types.SimpleNamespace(id="ours")
+sys.modules["homeassistant.const"].EVENT_CALL_SERVICE = "call_service"
+sys.modules["homeassistant.const"].EVENT_HOMEASSISTANT_STARTED = "started"
+sys.modules["homeassistant.helpers.event"].async_track_state_change_event = lambda *a: (lambda: None)
 sys.modules["homeassistant.helpers.event"].async_track_point_in_time = lambda *a: None
 sys.modules["homeassistant.helpers.storage"].Store = object
 sys.modules["homeassistant.helpers"].entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
@@ -222,6 +227,121 @@ def test_music_assistant_one_call(root):
     assert enq == ["replace", "add", "add"]
 
 
+def test_sequencer():
+    """Players that cannot queue: one item at a time, advanced by player events."""
+    from datetime import timedelta
+    clock = [datetime(2026, 1, 1, tzinfo=UTC)]
+    scheduler.dt_util.utcnow = lambda: clock[0]
+    played, tasks = [], []
+    hass = types.SimpleNamespace(async_create_task=lambda c: tasks.append(c))
+    seq = scheduler.Sequencer(hass, "media_player.amp", [("a.mp3", "u/a"), ("b.mp3", "u/b"), ("c.mp3", "u/c")], "t")
+    done = []
+    seq.on_done = done.append
+
+    async def fake_play():
+        played.append(seq.items[seq.idx][0])
+        seq._grace_until = clock[0] + scheduler.SEQ_GRACE
+        seq._pos = None
+
+    seq._play = fake_play
+    run = lambda: [__import__("asyncio").run(t) for t in tasks] and tasks.clear()
+    st = lambda state, pos=None, dur=None: types.SimpleNamespace(
+        state=state, attributes={"media_position": pos, "media_duration": dur})
+    ev = lambda old, new: types.SimpleNamespace(data={"old_state": old, "new_state": new})
+    call = lambda svc, ctx="user", ent="media_player.amp": types.SimpleNamespace(
+        data={"domain": "media_player", "service": svc, "service_data": {"entity_id": ent}},
+        context=types.SimpleNamespace(id=ctx))
+    later = lambda: clock.__setitem__(0, clock[0] + timedelta(seconds=10))
+
+    __import__("asyncio").run(seq._play())
+    assert played == ["a.mp3"]
+    # idle inside the grace window (the switch itself) does not advance
+    seq._on_state(ev(st("playing"), st("idle"))); run()
+    assert played == ["a.mp3"]
+    # track end: playing -> idle
+    later(); seq._on_state(ev(st("playing"), st("idle"))); run()
+    assert played == ["a.mp3", "b.mp3"]
+    # device on its own repeat: position wraps from the end back to 0
+    later()
+    seq._on_state(ev(st("playing"), st("playing", 290, 300)))
+    seq._on_state(ev(st("playing"), st("playing", 3, 300))); run()
+    assert played[-1] == "c.mp3"
+    # previous / next from the card move through the list; our own calls are ignored
+    seq._on_call(call("media_previous_track")); run()
+    assert played[-1] == "b.mp3"
+    seq._on_call(call("media_next_track", ctx="ours")); run()
+    assert played[-1] == "b.mp3"
+    seq._on_call(call("media_next_track", ent="media_player.other")); run()
+    assert played[-1] == "b.mp3"
+    # pause does nothing; stop ends the sequence
+    seq._on_call(call("media_pause")); assert not done
+    seq._on_call(call("media_stop")); assert done == [seq]
+
+    # last item on a device that repeats by itself: stop it instead of looping forever
+    stops = []
+
+    async def svc_call(domain, service, data, blocking=False, context=None):
+        stops.append(service)
+
+    hass.services = types.SimpleNamespace(async_call=svc_call)
+    seq2 = scheduler.Sequencer(hass, "media_player.amp", [("a.mp3", "u/a")], "t")
+    seq2.on_done = lambda s: None
+    seq2._play = fake_play
+    __import__("asyncio").run(seq2._play()); later()
+    seq2._on_state(ev(st("playing"), st("playing", 295, 300)))
+    seq2._on_state(ev(st("playing"), st("playing", 2, 300))); run()
+    assert stops == ["media_stop"]
+
+
+def test_resume(root):
+    """After a restart: follow a still-playing track, or carry on if it just ended."""
+    import asyncio
+    from datetime import timedelta
+    for n in ("r1.mp3", "r2.mp3"):
+        open(os.path.join(root, n), "w").close()
+    now = datetime(2026, 1, 1, 12, tzinfo=UTC)
+    scheduler.dt_util.utcnow = lambda: now
+    scheduler.dt_util.parse_datetime = datetime.fromisoformat
+
+    async def run_job(fn, *args):
+        return fn(*args)
+
+    def manager(state, attrs):
+        m = scheduler.ScheduleManager.__new__(scheduler.ScheduleManager)
+        m._seq = {}
+        m.hass = types.SimpleNamespace(
+            states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=state, attributes=attrs)),
+            async_add_executor_job=run_job,
+            bus=types.SimpleNamespace(async_listen=lambda *a: (lambda: None)))
+        started = []
+
+        async def fake_start(self):
+            started.append(self.idx)
+
+        scheduler.Sequencer.start = fake_start
+        return m, started
+
+    saved = lambda ago: [{"player": "media_player.amp", "name": "t", "idx": 0, "files": ["r1.mp3", "r2.mp3"],
+                          "saved": (now - ago).isoformat()}]
+    url = {"media_title": "http://ha/media/local/media/r1.mp3?authSig=x"}
+
+    m, started = manager("playing", url)            # same track still playing: attach, no replay
+    asyncio.run(m._async_resume(saved(timedelta(minutes=1))))
+    assert m._seq["media_player.amp"].idx == 0 and started == []
+
+    m, started = manager("idle", url)               # ended during a short restart: next track
+    asyncio.run(m._async_resume(saved(timedelta(minutes=2))))
+    assert started == [1]
+
+    m, started = manager("idle", url)               # long outage: leave the player alone
+    asyncio.run(m._async_resume(saved(timedelta(hours=2))))
+    assert started == [] and not m._seq
+
+    m, started = manager("playing", {"media_title": "Some radio"})   # someone else is playing
+    asyncio.run(m._async_resume(saved(timedelta(minutes=1))))
+    assert not m._seq
+
+
 def test_next_run():
     now = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)  # a Thursday
 
@@ -271,6 +391,8 @@ if __name__ == "__main__":
         test_validate()
         test_build_queue()
         test_music_assistant_one_call(root)
+        test_sequencer()
+        test_resume(root)
         test_next_run()
         test_configurable_root(tmp)
     print("all checks passed")

@@ -4,11 +4,13 @@ from __future__ import annotations
 import logging
 import random
 import uuid
+from urllib.parse import unquote
 from datetime import date, datetime, time, timedelta
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.const import EVENT_CALL_SERVICE, EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.event import async_track_point_in_time
+from homeassistant.helpers.event import async_track_point_in_time, async_track_state_change_event
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -23,6 +25,125 @@ from .const import (
 from .media import list_media_files, media_type, resolve_media  # noqa: F401 (re-exported)
 
 _LOGGER = logging.getLogger(__name__)
+
+# Services from anyone else that end a sequence on that player.
+SEQ_CANCEL = {"media_stop", "turn_off", "play_media", "clear_playlist", "select_source"}
+SEQ_GRACE = timedelta(seconds=4)
+SEQ_WRAP = 15  # seconds: position near the end, then near 0 = the track looped
+SEQ_RESUME_WINDOW = timedelta(minutes=10)  # after a restart, still play the next track
+SEQ_STORAGE_KEY = "media_scheduler.sequences"
+
+
+class Sequencer:
+    """Plays a list one item at a time on a player that cannot queue.
+
+    Event-driven, no polling: advances when the player leaves "playing" for an
+    idle state, or when its position wraps from the end back to 0 (a device on
+    its own repeat never goes idle). Stop / power off / someone else's
+    play_media cancel it; next/previous move through the list.
+    """
+
+    def __init__(self, hass, player: str, items: list[tuple[str, str]], name: str) -> None:
+        self.hass, self.player, self.items, self.name = hass, player, list(items), name
+        self.idx = 0
+        self.ctx = Context()
+        self.on_done = None
+        self.on_change = None
+        self._grace_until = None
+        self._pos = None
+        self._unsubs: list = []
+
+    async def start(self) -> None:
+        self.attach()
+        await self._play()
+
+    def attach(self) -> None:
+        """Start listening; also how a sequence picks up again after a restart."""
+        self._unsubs.append(async_track_state_change_event(self.hass, [self.player], self._on_state))
+        self._unsubs.append(self.hass.bus.async_listen(EVENT_CALL_SERVICE, self._on_call))
+
+    def detach(self) -> None:
+        """Stop listening but keep the saved state (HA shutting down / reloading)."""
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+
+    def cancel(self) -> None:
+        self.detach()
+        if self.on_done:
+            self.on_done(self)
+
+    def dump(self) -> dict:
+        return {"player": self.player, "name": self.name, "idx": self.idx,
+                "files": [rel for rel, _u in self.items], "saved": dt_util.utcnow().isoformat()}
+
+    async def _play(self) -> None:
+        while self.idx < len(self.items):
+            rel, uri = self.items[self.idx]
+            if uri is None:  # file gone since the list was saved
+                self.idx += 1
+                continue
+            self._grace_until = dt_util.utcnow() + SEQ_GRACE
+            self._pos = None
+            try:
+                await self.hass.services.async_call(
+                    "media_player", "play_media",
+                    {"entity_id": self.player, "media_content_id": uri, "media_content_type": media_type(rel)},
+                    blocking=True, context=self.ctx,
+                )
+                if self.on_change:
+                    self.on_change(self)
+                return
+            except Exception:  # noqa: BLE001 - skip a bad file, keep the list going
+                _LOGGER.exception("Schedule %s: play_media failed for %s", self.name, rel)
+                self.idx += 1
+        self.cancel()
+
+    def _jump(self, step: int, looping: bool = False) -> None:
+        self.idx = max(0, self.idx + step)
+        if self.idx >= len(self.items):
+            if looping:
+                # The device repeats on its own (LinkPlay repeat-all): without
+                # this the last track would play forever.
+                self.hass.async_create_task(self.hass.services.async_call(
+                    "media_player", "media_stop", {"entity_id": self.player}, context=self.ctx))
+            self.cancel()
+            return
+        self.hass.async_create_task(self._play())
+
+    @callback
+    def _on_call(self, event) -> None:
+        data = event.data
+        if data.get("domain") != "media_player" or event.context.id == self.ctx.id:
+            return
+        ents = (data.get("service_data") or {}).get("entity_id")
+        if ents != self.player and not (isinstance(ents, (list, tuple)) and self.player in ents):
+            return
+        service = data.get("service")
+        if service == "media_next_track":
+            self._jump(1)
+        elif service == "media_previous_track":
+            self._jump(-1)
+        elif service in SEQ_CANCEL:
+            self.cancel()
+
+    @callback
+    def _on_state(self, event) -> None:
+        new, old = event.data.get("new_state"), event.data.get("old_state")
+        if new is None or new.state in ("off", "unavailable"):
+            self.cancel()
+            return
+        pos = new.attributes.get("media_position")
+        dur = new.attributes.get("media_duration")
+        if self._grace_until and dt_util.utcnow() < self._grace_until:
+            return  # positions here may still be the previous track's
+        ended = bool(old and old.state == "playing" and new.state in ("idle", "standby"))
+        looped = (not ended and new.state == "playing" and pos is not None and bool(dur)
+                  and self._pos is not None and self._pos >= dur - SEQ_WRAP and pos < SEQ_WRAP)
+        if pos is not None:
+            self._pos = pos
+        if ended or looped:
+            self._jump(1, looping=looped)
 
 VALID_RECURRENCE = {"once", "daily", "weekly"}
 VALID_REPEAT = {"once", "count", "forever"}
@@ -186,6 +307,8 @@ class ScheduleManager:
         self._unsub: dict[str, object] = {}
         # Players chosen in the integration options; empty means any player.
         self.allowed: list[str] = []
+        self._seq: dict[str, Sequencer] = {}
+        self._seq_store = Store(hass, 1, SEQ_STORAGE_KEY)
 
     def check_player(self, player: str) -> None:
         if self.allowed and player not in self.allowed:
@@ -197,6 +320,65 @@ class ScheduleManager:
             self.schedules[item["id"]] = item
         for schedule_id in list(self.schedules):
             self._arm(schedule_id)
+        saved = (await self._seq_store.async_load() or {}).get("seqs", [])
+        if saved:
+            if self.hass.is_running:
+                self.hass.async_create_task(self._async_resume(saved))
+            else:
+                self.hass.bus.async_listen_once(
+                    EVENT_HOMEASSISTANT_STARTED, lambda _e: self.hass.async_create_task(self._async_resume(saved)))
+
+    def _persist_seqs(self) -> None:
+        store = getattr(self, "_seq_store", None)
+        if store:
+            store.async_delay_save(lambda: {"seqs": [s.dump() for s in self._seq.values()]}, 2)
+
+    def _register_seq(self, seq: Sequencer) -> None:
+        def done(s):
+            if self._seq.get(s.player) is s:
+                self._seq.pop(s.player)
+                self._persist_seqs()
+
+        seq.on_done = done
+        seq.on_change = lambda _s: self._persist_seqs()
+        self._seq[seq.player] = seq
+
+    async def _async_resume(self, saved: list[dict]) -> None:
+        """Pick sequences up again after a restart or reload."""
+        for d in saved:
+            player, idx = d.get("player"), int(d.get("idx", 0))
+            files = list(d.get("files") or [])
+            state = self.hass.states.get(player or "")
+            if not state or player in self._seq or not 0 <= idx < len(files):
+                continue
+
+            def _resolve(files=files):
+                out = []
+                for rel in files:
+                    try:
+                        out.append((rel, resolve_media(rel)))
+                    except ValueError:
+                        out.append((rel, None))
+                return out
+
+            items = await self.hass.async_add_executor_job(_resolve)
+            seq = Sequencer(self.hass, player, items, d.get("name") or "Play now")
+            seq.idx = idx
+            heard = unquote(" ".join(str(state.attributes.get(k) or "")
+                                     for k in ("media_content_id", "media_title")))
+            ours = files[idx] in heard or not heard.strip()
+            saved_at = dt_util.parse_datetime(d.get("saved") or "")
+            recent = bool(saved_at and dt_util.utcnow() - saved_at < SEQ_RESUME_WINDOW)
+            if state.state in ("playing", "paused", "buffering") and ours:
+                self._register_seq(seq)
+                seq.attach()  # same track still playing: just keep following it
+                _LOGGER.info("Resumed sequence on %s at item %d/%d", player, idx + 1, len(files))
+            elif state.state in ("idle", "standby", "on") and recent and idx + 1 < len(files):
+                seq.idx = idx + 1
+                self._register_seq(seq)
+                await seq.start()  # the track ended while HA was down: carry on
+                _LOGGER.info("Resumed sequence on %s with item %d/%d", player, seq.idx + 1, len(files))
+        self._persist_seqs()
 
     async def _async_save(self) -> None:
         await self._store.async_save({"schedules": list(self.schedules.values())})
@@ -254,6 +436,13 @@ class ScheduleManager:
     def shutdown(self) -> None:
         for schedule_id in list(self._unsub):
             self._disarm(schedule_id)
+        for seq in list(getattr(self, "_seq", {}).values()):
+            seq.detach()  # keep the saved state so the sequence resumes after restart
+
+    def _cancel_seq(self, player: str) -> None:
+        seq = getattr(self, "_seq", {}).pop(player, None)
+        if seq:
+            seq.cancel()
 
     # --- playback ---
 
@@ -320,7 +509,8 @@ class ScheduleManager:
         shuffle = bool(data.get("shuffle"))
         # A player that shuffles itself keeps its Shuffle button in step;
         # otherwise the queue is shuffled here.
-        player_shuffles = enqueue == "replace" and bool(features & FEATURE_SHUFFLE_SET)
+        player_shuffles = (enqueue == "replace" and bool(features & FEATURE_SHUFFLE_SET)
+                           and bool(features & FEATURE_MEDIA_ENQUEUE))
         if player_shuffles:
             await self._quiet_call("shuffle_set", {"entity_id": player, "shuffle": shuffle})
         played = await self.async_play(
@@ -364,14 +554,15 @@ class ScheduleManager:
         """Queue a schedule's files on its player. Returns how many were queued."""
         player = schedule["media_player"]
         features = self._features(player)
-        queue, use_player_repeat = self.build_queue(schedule, features)
-
-        if len(queue) > 1 and not features & FEATURE_MEDIA_ENQUEUE:
-            _LOGGER.warning(
-                "Schedule %s: %s cannot queue media, only the first item will play",
-                schedule["name"],
-                player,
-            )
+        is_ma = self._is_music_assistant(player)
+        # A player that cannot queue gets one item at a time from a Sequencer;
+        # repeats are expanded into the list rather than left to the device.
+        sequence = not is_ma and not features & FEATURE_MEDIA_ENQUEUE
+        if first_enqueue != "add":
+            self._cancel_seq(player)
+        queue, use_player_repeat = self.build_queue(
+            schedule, features & ~FEATURE_REPEAT_SET if sequence else features
+        )
 
         if schedule.get("volume") is not None:
             try:
@@ -406,10 +597,27 @@ class ScheduleManager:
         items = await self.hass.async_add_executor_job(_resolve_all)
 
         played = 0
+        if sequence and items:
+            if not hasattr(self, "_seq"):
+                self._seq = {}
+            active = self._seq.get(player)
+            if first_enqueue == "add" and active:
+                active.items.extend(items)
+                self._persist_seqs()
+                return len(items)
+            # Even a single item: a device on its own repeat would loop it forever.
+            if features & FEATURE_REPEAT_SET:
+                # a device repeating one track never reports the end
+                await self._quiet_call("repeat_set", {"entity_id": player, "repeat": "off"})
+            seq = Sequencer(self.hass, player, items, schedule["name"])
+            self._register_seq(seq)
+            await seq.start()
+            played = len(items)
+            items = []
         # Music Assistant starts an "add" right away while the player is still
         # spinning up from the first item, so one-by-one queueing plays every
         # track for a second. Hand it the whole list in one call instead.
-        if len(items) > 1 and self._is_music_assistant(player):
+        if len(items) > 1 and is_ma:
             try:
                 played = await self._play_ma(player, [u for _r, u in items], first_enqueue)
                 items = []
@@ -424,7 +632,8 @@ class ScheduleManager:
                         "entity_id": player,
                         "media_content_id": uri,
                         "media_content_type": media_type(rel),
-                        "enqueue": first_enqueue if played == 0 else "add",
+                        **({"enqueue": first_enqueue if played == 0 else "add"}
+                           if features & FEATURE_MEDIA_ENQUEUE or is_ma else {}),
                     },
                     blocking=True,
                 )

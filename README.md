@@ -54,6 +54,15 @@ Options: `name`, `icon`, `layout` (normal/minimal), `color`, `show_art`, `art_ba
 The folder button browses only the integration's media folder; tap a file to play it, or **Play all** for a folder. **Select** (tick icon) builds a playlist across folders: tick tracks, then **Play** (replaces the queue) or **Queue** (adds after what is playing); the browser hides once playback starts or after `browse_timeout` seconds of no use. Tapping the card itself does nothing (no more-info).
 Controls appear only when the player supports them. 
 
+## Players that cannot queue (LinkPlay and others)
+
+Some players (LinkPlay amplifiers, many DLNA/UPnP renderers) take one track at a time. For these Media Scheduler runs
+its own lightweight sequencer: it plays a track, and when the player reports the end (it goes idle, or its position
+wraps back to 0 because the device repeats by itself) it plays the next. Stop, power-off or another app playing on the
+player ends the playlist; Next / Previous move through it. The sequence is saved, so after a Home Assistant restart it
+keeps following the track that is playing, or moves on to the next one if the track ended during a short restart
+(under 10 minutes). Music Assistant players get the whole list in one call instead.
+
 ## What the UI does
 
 - **Player tab** — play media right now: pick a player from the allowed list, search or browse the library, press ▶ on a track or tick several and *Play selection* / *Add to queue*. Big now-playing deck with artwork, seek, shuffle, previous / play-pause / stop / next, repeat (off / all / one), mute and volume.
