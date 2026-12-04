@@ -32,19 +32,18 @@
 
   const CSS = `
   :host { --ms-accent: var(--primary-color); display: block; }
-  ha-card { position: relative; overflow: hidden; height: 100%; box-sizing: border-box;
+  ha-card { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; position: relative; overflow: hidden; height: 100%; box-sizing: border-box;
     padding: var(--ms-pad, 12px); display: flex; flex-direction: column; justify-content: center; gap: 12px; }
   .bg { position: absolute; inset: -24px; background: center / cover no-repeat; filter: blur(30px) saturate(1.4);
     opacity: .32; transform: scale(1.15); pointer-events: none; transition: background-image .4s; }
   .bg[hidden] { display: none; }
   .row { position: relative; display: flex; align-items: center; gap: 12px; min-width: 0; }
   .shape { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
-    background: color-mix(in srgb, var(--ms-accent) 20%, transparent); color: var(--ms-accent); overflow: hidden;
-    cursor: pointer; }
+    background: color-mix(in srgb, var(--ms-accent) 20%, transparent); color: var(--ms-accent); overflow: hidden; }
   .shape img { width: 100%; height: 100%; object-fit: cover; }
   .shape.art { border-radius: 12px; background: var(--secondary-background-color); }
   .normal .shape.art { width: 64px; height: 64px; border-radius: 14px; }
-  .info { flex: 1; min-width: 0; cursor: pointer; }
+  .info { flex: 1; min-width: 0; }
   .title, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .title { font-weight: 600; font-size: 14px; line-height: 20px; color: var(--primary-text-color); }
   .normal .title { font-size: 16px; line-height: 22px; }
@@ -91,6 +90,14 @@
   @media (prefers-reduced-motion: reduce) { .eq i, .bg, .slider .fill { animation: none; transition: none; } }
   `;
 
+  // Local files report their path/URL as the title: show only the file name.
+  const clean = (t) => {
+    const ext = /\.(mp3|m4a|aac|flac|wav|ogg|opus|wma|mp4|mkv|webm|mov|m4v|avi)$/i;
+    if (!t || !(/^(\/|[a-z-]+:\/\/)/i.test(t) || ext.test(t.split(/[?#]/)[0]))) return t;
+    let n = t.split(/[?#]/)[0].split(/[\/]/).filter(Boolean).pop() || t;
+    try { n = decodeURIComponent(n); } catch (_) { /* keep raw */ }
+    return n.replace(ext, "").replace(/[_]+/g, " ").trim() || t;
+  };
   const icon = (i) => `<ha-icon icon="${String(i).replace(/[^\w:-]/g, "")}"></ha-icon>`;
 
   class MediaSchedulerCard extends HTMLElement {
@@ -181,7 +188,7 @@
       <ha-card class="${mini ? "mini" : "normal"}">
         <div class="bg" hidden></div>
         <div class="row">
-          <div class="shape" id="shape" title="Details">${icon(c.icon || "mdi:speaker")}</div>
+          <div class="shape" id="shape">${icon(c.icon || "mdi:speaker")}</div>
           <div class="info" id="info">
             <div class="title" id="title"></div>
             <div class="sub"><span id="sub"></span><span class="eq"><i></i><i></i><i></i></span></div>
@@ -223,9 +230,11 @@
     _wire() {
       const e = this._el;
       const svc = (s, d = {}) => this._hass.callService("media_player", s, { entity_id: this._entity, ...d });
-      const more = () => this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: this._entity } }));
-      e.shape.addEventListener("click", more);
-      e.info.addEventListener("click", more);
+      // Card body does nothing on tap/double-tap/hold; only the controls act.
+      // Stop HA's card-level tap/hold handlers (e.g. from a wrapping card) from opening more-info.
+      for (const t of ["click", "dblclick", "contextmenu"]) {
+        e.card.addEventListener(t, (ev) => { if (t === "contextmenu") ev.preventDefault(); ev.stopPropagation(); });
+      }
       e.play.addEventListener("click", () => {
         const st = this._st;
         if (!st) return;
@@ -369,8 +378,8 @@
       const on = !["off", "unavailable", "unknown", "standby"].includes(st.state);
       const playing = st.state === "playing";
       const name = c.name || a.friendly_name || this._entity;
-      const track = a.media_title;
-      const artist = a.media_artist || a.media_album_name || a.app_name;
+      const track = clean(a.media_title);
+      const artist = clean(a.media_artist || a.media_album_name || a.app_name);
       e.card.classList.toggle("off", !playing);
       e.title.textContent = track && on ? track : name;
       const stateTxt = this._hass.formatEntityState ? this._hass.formatEntityState(st) : st.state;
