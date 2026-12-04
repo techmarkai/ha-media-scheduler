@@ -50,8 +50,8 @@ show_playlists: true               # your schedules as one-tap chips
 ```
 
 Options: `name`, `icon`, `layout` (normal/minimal), `color`, `show_art`, `art_background`, `show_progress`,
-`show_volume`, `show_shuffle_repeat`, `show_playlists`, `show_player_picker`, `show_browse`, `volume_step`.
-The folder button browses only the integration's media folder; tap a file to play it, or **Play all** for a folder. Tapping the card itself does nothing (no more-info).
+`show_volume`, `show_shuffle_repeat`, `show_playlists`, `show_player_picker`, `show_browse`, `browse_timeout` (seconds, default 30, 0 = never), `volume_step`.
+The folder button browses only the integration's media folder; tap a file to play it, or **Play all** for a folder; the browser hides once playback starts or after `browse_timeout` seconds of no use. Tapping the card itself does nothing (no more-info).
 Controls appear only when the player supports them. 
 
 ## What the UI does

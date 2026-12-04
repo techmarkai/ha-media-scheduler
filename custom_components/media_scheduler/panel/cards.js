@@ -161,12 +161,13 @@
               ],
             }],
           },
+          { name: "browse_timeout", selector: { number: { min: 0, max: 600, step: 5, mode: "box", unit_of_measurement: "s" } } },
           { name: "volume_step", selector: { number: { min: 1, max: 20, mode: "box", unit_of_measurement: "%" } } },
         ],
         computeLabel: (s) => ({
           entity: "Player (empty = first allowed player)", name: "Name", icon: "Icon", layout: "Layout", color: "Accent colour",
           show_art: "Album art", art_background: "Art backdrop", show_progress: "Progress bar", show_volume: "Volume slider",
-          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker", show_browse: "Media browser",
+          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker", show_browse: "Media browser", browse_timeout: "Media browser auto-hide (0 = never)",
           volume_step: "Volume step",
         }[s.name]),
       };
@@ -185,6 +186,7 @@
         show_playlists: !mini,
         show_player_picker: false,
         show_browse: true,
+        browse_timeout: 30,
         volume_step: 5,
         ...config,
       };
@@ -281,10 +283,16 @@
       }
       e.browseBtn.hidden = !this._cfg.show_browse;
       e.browseBtn.addEventListener("click", () => {
-        e.browse.hidden = !e.browse.hidden;
-        e.browseBtn.classList.toggle("on", !e.browse.hidden);
-        if (!e.browse.hidden) this._openFolder(this._folder || "");
+        if (!e.browse.hidden) { this._closeBrowse(); return; }
+        e.browse.hidden = false;
+        e.browseBtn.classList.add("on");
+        this._openFolder(this._folder || "");
+        this._armBrowse();
       });
+      // Any use of the browser restarts its auto-hide countdown.
+      for (const t of ["pointerdown", "wheel", "keydown", "scroll"]) {
+        (t === "scroll" ? e.list : e.browse).addEventListener(t, () => this._armBrowse(), { passive: true });
+      }
       e.up.addEventListener("click", () => {
         const f = this._folder || "";
         this._openFolder(f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
@@ -420,12 +428,25 @@
 
     _base(p) { return p.slice(p.lastIndexOf("/") + 1); }
 
+    _armBrowse() {
+      clearTimeout(this._browseTimer);
+      const s = Number(this._cfg.browse_timeout);
+      if (!this._el.browse.hidden && s > 0) this._browseTimer = setTimeout(() => this._closeBrowse(), s * 1000);
+    }
+
+    _closeBrowse() {
+      clearTimeout(this._browseTimer);
+      this._el.browse.hidden = true;
+      this._el.browseBtn.classList.remove("on");
+    }
+
     async _playFiles(list, label, btn) {
       if (!list.length) { this._toast("No media files here"); return; }
       btn?.classList.add("busy");
       try {
         const r = await this._hass.callApi("POST", "media_scheduler/play", { media_player: this._entity, files: list, repeat: "off" });
         this._toast(`“${label}” · ${r.queued} track${r.queued === 1 ? "" : "s"}`);
+        if (btn && this._el.browse.contains(btn)) this._closeBrowse();
       } catch (err) {
         this._toast(err?.body?.error || err?.error || "Could not play");
       }
@@ -575,7 +596,7 @@
 
     connectedCallback() { if (this._st) this._tick(this._st.state === "playing"); }
 
-    disconnectedCallback() { this._tick(false); }
+    disconnectedCallback() { this._tick(false); clearTimeout(this._browseTimer); }
   }
 
   class MediaSchedulerMiniCard extends MediaSchedulerCard {
