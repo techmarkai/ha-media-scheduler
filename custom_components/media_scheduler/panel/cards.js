@@ -112,6 +112,14 @@
   .item span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .item small { flex: none; color: var(--secondary-text-color); font-size: 11px; }
   .item.busy { opacity: .5; }
+  .item.picked { background: color-mix(in srgb, var(--ms-accent) 14%, transparent); }
+  .crumbs .ctl.on { color: var(--ms-accent); background: color-mix(in srgb, var(--ms-accent) 18%, transparent); }
+  .selbar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
+  .selbar .n { flex: 1; min-width: 0; font-weight: 600; color: var(--primary-text-color); }
+  .selbar button { height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    background: rgba(var(--rgb-primary-text-color, 0,0,0), .06); }
+  .selbar .go { color: var(--text-primary-color, #fff); background: var(--ms-accent); }
+  .selbar button[disabled] { opacity: .4; pointer-events: none; }
   .empty-list { padding: 12px 8px; font-size: 12px; color: var(--secondary-text-color); }
   @media (prefers-reduced-motion: reduce) { .eq i, .bg, .slider .fill { animation: none; transition: none; } }
   `;
@@ -197,6 +205,7 @@
       this._metaLoading = false;
       this._lib = null;
       this._folder = "";
+      this._sel = null;
       this._build();
       if (this._hass) this.hass = this._hass;
     }
@@ -249,7 +258,14 @@
           <div class="crumbs">
             <button class="ctl" id="up" aria-label="Up one folder">${icon("mdi:arrow-up")}</button>
             <span class="path" id="path"></span>
+            <button class="ctl" id="selBtn" aria-label="Select tracks" title="Select tracks">${icon("mdi:checkbox-multiple-marked-circle-outline")}</button>
             <button class="all" id="playAll">Play all</button>
+          </div>
+          <div class="selbar" id="selbar" hidden>
+            <span class="n" id="selN"></span>
+            <button id="selClear">Clear</button>
+            <button id="selQueue">Queue</button>
+            <button class="go" id="selPlay">Play</button>
           </div>
           <div class="list" id="list"></div>
         </div>
@@ -262,7 +278,8 @@
         prog: $("prog"), bar: $("bar"), pos: $("pos"), dur: $("dur"), shuffle: $("shuffle"), prev: $("prev"),
         next: $("next"), repeat: $("repeat"), vol: $("vol"), mute: $("mute"), slider: $("slider"), pct: $("pct"),
         chips: $("chips"), warn: $("warn"), browseBtn: $("browseBtn"), browse: $("browse"), up: $("up"),
-        path: $("path"), playAll: $("playAll"), list: $("list"),
+        path: $("path"), playAll: $("playAll"), list: $("list"), selBtn: $("selBtn"), selbar: $("selbar"),
+        selN: $("selN"), selClear: $("selClear"), selQueue: $("selQueue"), selPlay: $("selPlay"),
       };
       this._el.vol.hidden = !c.show_volume;
       if (this._el.prog) this._el.prog.hidden = !c.show_progress;
@@ -297,6 +314,11 @@
         const f = this._folder || "";
         this._openFolder(f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
       });
+      // Select mode: tick tracks across folders, then play or queue them as one playlist.
+      e.selBtn.addEventListener("click", () => this._setSelect(this._sel ? null : []));
+      e.selClear.addEventListener("click", () => { this._sel = []; this._openFolder(this._folder || ""); });
+      e.selPlay.addEventListener("click", () => this._playFiles(this._sel, `${this._sel.length} tracks`, e.selPlay));
+      e.selQueue.addEventListener("click", () => this._playFiles(this._sel, `${this._sel.length} tracks queued`, e.selQueue, "add"));
       e.playAll.addEventListener("click", () => {
         const pre = this._folder ? this._folder + "/" : "";
         const all = (this._lib?.files || []).filter((f) => f.path.startsWith(pre)).map((f) => f.path);
@@ -440,13 +462,22 @@
       this._el.browseBtn.classList.remove("on");
     }
 
-    async _playFiles(list, label, btn) {
+    _setSelect(sel) {
+      this._sel = sel;
+      this._el.selBtn.classList.toggle("on", !!sel);
+      this._openFolder(this._folder || "");
+    }
+
+    async _playFiles(list, label, btn, mode) {
       if (!list.length) { this._toast("No media files here"); return; }
       btn?.classList.add("busy");
       try {
-        const r = await this._hass.callApi("POST", "media_scheduler/play", { media_player: this._entity, files: list, repeat: "off" });
+        const r = await this._hass.callApi("POST", "media_scheduler/play", { media_player: this._entity, files: list, repeat: "off", ...(mode ? { mode } : {}) });
         this._toast(`“${label}” · ${r.queued} track${r.queued === 1 ? "" : "s"}`);
-        if (btn && this._el.browse.contains(btn)) this._closeBrowse();
+        if (btn && this._el.browse.contains(btn)) {
+          if (this._sel) this._setSelect(null);
+          this._closeBrowse();
+        }
       } catch (err) {
         this._toast(err?.body?.error || err?.error || "Could not play");
       }
@@ -477,13 +508,33 @@
       }
       for (const f of this._lib.files || []) {
         if (!f.path.startsWith(pre) || f.path.slice(pre.length).includes("/")) continue;
-        const b = this._row(/\.(mp4|mkv|avi|mov|webm|m4v)$/i.test(f.name) ? "mdi:movie-play-outline" : "mdi:music-note",
-          clean("/" + f.name), "", () => this._playFiles([f.path], clean("/" + f.name), b));
+        const base = /\.(mp4|mkv|avi|mov|webm|m4v)$/i.test(f.name) ? "mdi:movie-play-outline" : "mdi:music-note";
+        const mark = () => {
+          const on = !!this._sel?.includes(f.path);
+          b.classList.toggle("picked", on);
+          b.firstElementChild.setAttribute("icon", this._sel ? (on ? "mdi:check-circle" : "mdi:circle-outline") : base);
+        };
+        const b = this._row(base, clean("/" + f.name), "", () => {
+          if (!this._sel) { this._playFiles([f.path], clean("/" + f.name), b); return; }
+          const i = this._sel.indexOf(f.path);
+          if (i < 0) this._sel.push(f.path); else this._sel.splice(i, 1);
+          mark();
+          this._selCount();
+        });
+        mark();
         rows.push(b);
       }
-      e.playAll.hidden = !(this._lib.files || []).some((f) => f.path.startsWith(pre));
+      e.playAll.hidden = !!this._sel || !(this._lib.files || []).some((f) => f.path.startsWith(pre));
+      e.selbar.hidden = !this._sel;
+      this._selCount();
       e.list.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement("div"), { className: "empty-list", textContent: "This folder is empty" })]));
       e.list.scrollTop = 0;
+    }
+
+    _selCount() {
+      const n = this._sel?.length || 0;
+      this._el.selN.textContent = n ? `${n} selected` : "Tap tracks to add";
+      this._el.selPlay.disabled = this._el.selQueue.disabled = this._el.selClear.disabled = !n;
     }
 
     _row(ic, label, note, onClick) {
