@@ -14,6 +14,7 @@ for name in (
     "homeassistant.core",
     "homeassistant.helpers",
     "homeassistant.helpers.event",
+    "homeassistant.helpers.entity_registry",
     "homeassistant.helpers.storage",
     "homeassistant.util",
 ):
@@ -22,6 +23,7 @@ sys.modules["homeassistant.core"].HomeAssistant = object
 sys.modules["homeassistant.core"].callback = lambda f: f
 sys.modules["homeassistant.helpers.event"].async_track_point_in_time = lambda *a: None
 sys.modules["homeassistant.helpers.storage"].Store = object
+sys.modules["homeassistant.helpers"].entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
 sys.modules["homeassistant.util"].dt = types.ModuleType("dt")
 
 # Import scheduler.py as part of a package so its relative `from .const` works.
@@ -182,6 +184,41 @@ def test_build_queue():
     assert len(q) == len(files) * scheduler.MAX_EXPANDED_PASSES and player_repeat is False
 
 
+def test_music_assistant_one_call(root):
+    """A Music Assistant playlist goes out as ONE call; others queue item by item."""
+    import asyncio
+    for n in ("one.mp3", "two.mp3", "three.mp3"):
+        open(os.path.join(root, n), "w").close()
+    calls = []
+
+    class Services:
+        async def async_call(self, domain, service, data, blocking=False):
+            calls.append((domain, service, data))
+
+    m = scheduler.ScheduleManager.__new__(scheduler.ScheduleManager)
+    m.hass = types.SimpleNamespace(services=Services())
+    m._features = lambda p: scheduler.FEATURE_MEDIA_ENQUEUE
+    ma_calls = []
+
+    async def fake_ma(player, uris, enqueue):
+        ma_calls.append((player, uris, enqueue))
+        return len(uris)
+
+    m._play_ma = fake_ma
+    sched = {"name": "t", "media_player": "media_player.x", "files": ["one.mp3", "two.mp3", "three.mp3"],
+             "repeat": "once", "repeat_count": 1, "shuffle": False}
+
+    m._is_music_assistant = lambda p: True
+    assert asyncio.run(m.async_play(dict(sched))) == 3
+    assert len(ma_calls) == 1 and len(ma_calls[0][1]) == 3 and ma_calls[0][2] == "replace"
+    assert not [c for c in calls if c[1] == "play_media"]
+
+    m._is_music_assistant = lambda p: False
+    assert asyncio.run(m.async_play(dict(sched))) == 3
+    enq = [c[2]["enqueue"] for c in calls if c[1] == "play_media"]
+    assert enq == ["replace", "add", "add"]
+
+
 def test_next_run():
     now = datetime(2026, 11, 12, 9, 0, tzinfo=UTC)  # a Thursday
 
@@ -230,6 +267,7 @@ if __name__ == "__main__":
         test_media_management(root)
         test_validate()
         test_build_queue()
+        test_music_assistant_one_call(root)
         test_next_run()
         test_configurable_root(tmp)
     print("all checks passed")

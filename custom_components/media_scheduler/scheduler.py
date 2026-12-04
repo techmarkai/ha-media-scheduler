@@ -7,6 +7,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_point_in_time
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -334,6 +335,26 @@ class ScheduleManager:
             await self._quiet_call("repeat_set", {"entity_id": player, "repeat": repeat})
         return played
 
+    def _is_music_assistant(self, player: str) -> bool:
+        entry = er.async_get(self.hass).async_get(player)
+        return bool(entry and entry.platform == "music_assistant")
+
+    async def _play_ma(self, player: str, uris: list[str], enqueue: str) -> int:
+        """Queue every item on a Music Assistant player with one service call."""
+        from homeassistant.components import media_source
+        from homeassistant.components.media_player import async_process_play_media_url
+
+        urls = []
+        for uri in uris:
+            res = await media_source.async_resolve_media(self.hass, uri, player)
+            urls.append(async_process_play_media_url(self.hass, res.url))
+        await self.hass.services.async_call(
+            "music_assistant", "play_media",
+            {"entity_id": player, "media_id": urls, "enqueue": enqueue},
+            blocking=True,
+        )
+        return len(urls)
+
     async def _quiet_call(self, service: str, data: dict) -> None:
         try:
             await self.hass.services.async_call("media_player", service, data, blocking=True)
@@ -373,13 +394,24 @@ class ScheduleManager:
                 _LOGGER.exception("Schedule %s: repeat_set failed on %s", schedule["name"], player)
                 use_player_repeat = False
 
-        played = 0
+        items = []
         for rel in queue:
             try:
-                uri = resolve_media(rel)
+                items.append((rel, resolve_media(rel)))
             except ValueError as err:
                 _LOGGER.warning("Schedule %s: skipping %s (%s)", schedule["name"], rel, err)
-                continue
+
+        played = 0
+        # Music Assistant starts an "add" right away while the player is still
+        # spinning up from the first item, so one-by-one queueing plays every
+        # track for a second. Hand it the whole list in one call instead.
+        if len(items) > 1 and self._is_music_assistant(player):
+            try:
+                played = await self._play_ma(player, [u for _r, u in items], first_enqueue)
+                items = []
+            except Exception:  # noqa: BLE001 - fall back to one call per item
+                _LOGGER.exception("Schedule %s: Music Assistant queue failed, queueing one by one", schedule["name"])
+        for rel, uri in items:
             try:
                 await self.hass.services.async_call(
                     "media_player",
