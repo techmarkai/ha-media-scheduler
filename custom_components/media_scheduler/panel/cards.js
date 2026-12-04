@@ -21,6 +21,17 @@
     return meta;
   };
 
+  let files = null;
+  let filesAt = 0;
+  const loadFiles = (hass, force) => {
+    if (!files || force || Date.now() - filesAt > 60000) {
+      filesAt = Date.now();
+      files = hass.callApi("GET", "media_scheduler/files");
+      files.catch(() => { files = null; });
+    }
+    return files;
+  };
+
   const fmt = (s) => {
     if (!isFinite(s) || s < 0) return "0:00";
     s = Math.floor(s);
@@ -87,6 +98,21 @@
   @keyframes eq { 0%,100% { height: 3px; } 50% { height: 12px; } }
   .off .eq { display: none; }
   .warn { color: var(--error-color); font-size: 13px; }
+  .browse { position: relative; display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--divider-color); padding-top: 10px; }
+  .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--secondary-text-color); }
+  .crumbs .path { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs .ctl { width: 32px; height: 32px; border-radius: 10px; --mdc-icon-size: 18px; }
+  .crumbs .all { flex: none; height: 32px; padding: 0 12px; border-radius: 10px; font-size: 12px; font-weight: 600;
+    color: var(--text-primary-color, #fff); background: var(--ms-accent); }
+  .list { max-height: 260px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 2px; }
+  .item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 4px 8px; border-radius: 10px;
+    text-align: left; font-size: 13px; color: var(--primary-text-color); --mdc-icon-size: 20px; }
+  .item:hover { background: rgba(var(--rgb-primary-text-color, 0,0,0), .05); }
+  .item ha-icon { flex: none; color: var(--ms-accent); }
+  .item span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .item small { flex: none; color: var(--secondary-text-color); font-size: 11px; }
+  .item.busy { opacity: .5; }
+  .empty-list { padding: 12px 8px; font-size: 12px; color: var(--secondary-text-color); }
   @media (prefers-reduced-motion: reduce) { .eq i, .bg, .slider .fill { animation: none; transition: none; } }
   `;
 
@@ -131,6 +157,7 @@
                 { name: "show_shuffle_repeat", selector: { boolean: {} } },
                 { name: "show_playlists", selector: { boolean: {} } },
                 { name: "show_player_picker", selector: { boolean: {} } },
+                { name: "show_browse", selector: { boolean: {} } },
               ],
             }],
           },
@@ -139,7 +166,7 @@
         computeLabel: (s) => ({
           entity: "Player (empty = first allowed player)", name: "Name", icon: "Icon", layout: "Layout", color: "Accent colour",
           show_art: "Album art", art_background: "Art backdrop", show_progress: "Progress bar", show_volume: "Volume slider",
-          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker",
+          show_shuffle_repeat: "Shuffle & repeat", show_playlists: "Playlists", show_player_picker: "Player picker", show_browse: "Media browser",
           volume_step: "Volume step",
         }[s.name]),
       };
@@ -157,6 +184,7 @@
         show_shuffle_repeat: !mini,
         show_playlists: !mini,
         show_player_picker: false,
+        show_browse: true,
         volume_step: 5,
         ...config,
       };
@@ -165,6 +193,8 @@
       this._st = undefined;
       this._pic = undefined;
       this._metaLoading = false;
+      this._lib = null;
+      this._folder = "";
       this._build();
       if (this._hass) this.hass = this._hass;
     }
@@ -194,6 +224,7 @@
             <div class="sub"><span id="sub"></span><span class="eq"><i></i><i></i><i></i></span></div>
           </div>
           <select class="pick" id="pick" hidden aria-label="Player"></select>
+          <button class="ctl" id="browseBtn" aria-label="Browse media" title="Browse media">${icon("mdi:folder-music-outline")}</button>
           ${mini ? `<button class="ctl main" id="play" aria-label="Play/pause">${icon("mdi:play")}</button>` : ""}
         </div>
         ${mini ? "" : `
@@ -212,6 +243,14 @@
           </div>
         </div>
         <div class="chips" id="chips" hidden></div>
+        <div class="browse" id="browse" hidden>
+          <div class="crumbs">
+            <button class="ctl" id="up" aria-label="Up one folder">${icon("mdi:arrow-up")}</button>
+            <span class="path" id="path"></span>
+            <button class="all" id="playAll">Play all</button>
+          </div>
+          <div class="list" id="list"></div>
+        </div>
         <div class="warn" id="warn" hidden></div>
       </ha-card>`;
       const $ = (id) => this.shadowRoot.getElementById(id);
@@ -220,7 +259,8 @@
         shape: $("shape"), info: $("info"), title: $("title"), sub: $("sub"), pick: $("pick"), play: $("play"),
         prog: $("prog"), bar: $("bar"), pos: $("pos"), dur: $("dur"), shuffle: $("shuffle"), prev: $("prev"),
         next: $("next"), repeat: $("repeat"), vol: $("vol"), mute: $("mute"), slider: $("slider"), pct: $("pct"),
-        chips: $("chips"), warn: $("warn"),
+        chips: $("chips"), warn: $("warn"), browseBtn: $("browseBtn"), browse: $("browse"), up: $("up"),
+        path: $("path"), playAll: $("playAll"), list: $("list"),
       };
       this._el.vol.hidden = !c.show_volume;
       if (this._el.prog) this._el.prog.hidden = !c.show_progress;
@@ -235,6 +275,25 @@
       for (const t of ["click", "dblclick", "contextmenu"]) {
         e.card.addEventListener(t, (ev) => { if (t === "contextmenu") ev.preventDefault(); ev.stopPropagation(); });
       }
+      // Nothing inside this card may open more-info or run a card action.
+      for (const t of ["hass-more-info", "hass-action", "ll-custom"]) {
+        this.addEventListener(t, (ev) => ev.stopPropagation());
+      }
+      e.browseBtn.hidden = !this._cfg.show_browse;
+      e.browseBtn.addEventListener("click", () => {
+        e.browse.hidden = !e.browse.hidden;
+        e.browseBtn.classList.toggle("on", !e.browse.hidden);
+        if (!e.browse.hidden) this._openFolder(this._folder || "");
+      });
+      e.up.addEventListener("click", () => {
+        const f = this._folder || "";
+        this._openFolder(f.includes("/") ? f.slice(0, f.lastIndexOf("/")) : "");
+      });
+      e.playAll.addEventListener("click", () => {
+        const pre = this._folder ? this._folder + "/" : "";
+        const all = (this._lib?.files || []).filter((f) => f.path.startsWith(pre)).map((f) => f.path);
+        this._playFiles(all, this._folder ? this._base(this._folder) : "All media", e.playAll);
+      });
       e.play.addEventListener("click", () => {
         const st = this._st;
         if (!st) return;
@@ -357,6 +416,65 @@
         });
         return b;
       }));
+    }
+
+    _base(p) { return p.slice(p.lastIndexOf("/") + 1); }
+
+    async _playFiles(list, label, btn) {
+      if (!list.length) { this._toast("No media files here"); return; }
+      btn?.classList.add("busy");
+      try {
+        const r = await this._hass.callApi("POST", "media_scheduler/play", { media_player: this._entity, files: list, repeat: "off" });
+        this._toast(`“${label}” · ${r.queued} track${r.queued === 1 ? "" : "s"}`);
+      } catch (err) {
+        this._toast(err?.body?.error || err?.error || "Could not play");
+      }
+      btn?.classList.remove("busy");
+    }
+
+    // Browses only the integration's own media folder (its /files API), nothing else.
+    async _openFolder(folder) {
+      const e = this._el;
+      this._folder = folder;
+      e.path.textContent = folder ? folder.split("/").join(" › ") : "Media";
+      e.up.disabled = !folder;
+      if (!this._lib) {
+        e.list.replaceChildren(Object.assign(document.createElement("div"), { className: "empty-list", textContent: "Loading…" }));
+        try { this._lib = await loadFiles(this._hass); } catch (_) {
+          e.list.replaceChildren(Object.assign(document.createElement("div"), { className: "empty-list", textContent: "Could not load the media folder" }));
+          return;
+        }
+        if (this._folder !== folder) return;
+      }
+      const pre = folder ? folder + "/" : "";
+      const depth = folder ? folder.split("/").length + 1 : 1;
+      const rows = [];
+      for (const d of this._lib.folders || []) {
+        if (!d.path || !d.path.startsWith(pre) || d.path.split("/").length !== depth) continue;
+        const n = (this._lib.files || []).filter((f) => f.path.startsWith(d.path + "/")).length;
+        rows.push(this._row("mdi:folder", d.name, `${n}`, () => this._openFolder(d.path)));
+      }
+      for (const f of this._lib.files || []) {
+        if (!f.path.startsWith(pre) || f.path.slice(pre.length).includes("/")) continue;
+        const b = this._row(/\.(mp4|mkv|avi|mov|webm|m4v)$/i.test(f.name) ? "mdi:movie-play-outline" : "mdi:music-note",
+          clean("/" + f.name), "", () => this._playFiles([f.path], clean("/" + f.name), b));
+        rows.push(b);
+      }
+      e.playAll.hidden = !(this._lib.files || []).some((f) => f.path.startsWith(pre));
+      e.list.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement("div"), { className: "empty-list", textContent: "This folder is empty" })]));
+      e.list.scrollTop = 0;
+    }
+
+    _row(ic, label, note, onClick) {
+      const b = document.createElement("button");
+      b.className = "item";
+      b.innerHTML = icon(ic);
+      const t = document.createElement("span");
+      t.textContent = label;
+      b.append(t);
+      if (note) b.append(Object.assign(document.createElement("small"), { textContent: note }));
+      b.addEventListener("click", onClick);
+      return b;
     }
 
     _toast(message) {
