@@ -113,6 +113,11 @@
   .item small { flex: none; color: var(--secondary-text-color); font-size: 11px; }
   .item.busy { opacity: .5; }
   .item.picked { background: color-mix(in srgb, var(--ms-accent) 14%, transparent); }
+  /* Normal card: the browser and radio open over the card, so its size never changes. */
+  .normal .browse { position: absolute; inset: 0; z-index: 3; padding: var(--ms-pad, 12px); border-top: 0;
+    background: var(--ha-card-background, var(--card-background-color, #fff)); }
+  .normal .browse .list { flex: 1; min-height: 0; max-height: none; }
+  .mini .x { display: none; }
   .crumbs .ctl.on { color: var(--ms-accent); background: color-mix(in srgb, var(--ms-accent) 18%, transparent); }
   .selbar { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--secondary-text-color); }
   .selbar .n { flex: 1; min-width: 0; font-weight: 600; color: var(--primary-text-color); }
@@ -275,6 +280,7 @@
             <span class="path" id="path"></span>
             <button class="ctl" id="selBtn" aria-label="Select tracks" title="Select tracks">${icon("mdi:checkbox-multiple-marked-circle-outline")}</button>
             <button class="all" id="playAll">Play all</button>
+            <button class="ctl x" id="bClose" aria-label="Close" title="Close">${icon("mdi:close")}</button>
           </div>
           <div class="selbar" id="selbar" hidden>
             <span class="n" id="selN"></span>
@@ -284,7 +290,11 @@
           </div>
           <div class="list" id="list"></div>
         </div>
-        <div class="browse" id="radio" hidden><div class="list" id="rlist"></div></div>
+        <div class="browse" id="radio" hidden>
+          <div class="crumbs x"><span class="path">${icon("mdi:radio")} Radio</span>
+            <button class="ctl" id="rClose" aria-label="Close" title="Close">${icon("mdi:close")}</button></div>
+          <div class="list" id="rlist"></div>
+        </div>
         <div class="warn" id="warn" hidden></div>
       </ha-card>`;
       const $ = (id) => this.shadowRoot.getElementById(id);
@@ -296,7 +306,7 @@
         chips: $("chips"), warn: $("warn"), browseBtn: $("browseBtn"), browse: $("browse"), up: $("up"),
         path: $("path"), playAll: $("playAll"), list: $("list"), selBtn: $("selBtn"), selbar: $("selbar"),
         selN: $("selN"), selClear: $("selClear"), selQueue: $("selQueue"), selPlay: $("selPlay"),
-        radioBtn: $("radioBtn"), radio: $("radio"), rlist: $("rlist"),
+        radioBtn: $("radioBtn"), radio: $("radio"), rlist: $("rlist"), bClose: $("bClose"), rClose: $("rClose"),
       };
       this._el.vol.hidden = !c.show_volume;
       if (this._el.prog) this._el.prog.hidden = !c.show_progress;
@@ -316,6 +326,7 @@
         this.addEventListener(t, (ev) => ev.stopPropagation());
       }
       e.browseBtn.hidden = !this._cfg.show_browse;
+      for (const b of [e.bClose, e.rClose]) b.addEventListener("click", () => this._closeBrowse());
       e.radioBtn.addEventListener("click", () => {
         const open = e.radio.hidden;
         this._closeBrowse();
