@@ -73,6 +73,10 @@ Klassik Radio Lounge). **Settings → Devices & services → Media Scheduler →
 which ones the cards offer; untick all to switch radio off. Streams and logos are each station's own public
 URLs (logos are linked, not bundled), so a station that changes its stream may stop working until an update.
 
+The enabled stations are also a **media source**: *Media → Media Scheduler Radio* and every player's
+*Browse media* list them, and automations can play one with
+`media-source://media_scheduler/<station id>` (for example `media-source://media_scheduler/jo_quran`).
+
 ## Players that cannot queue (LinkPlay and others)
 
 Some players (LinkPlay amplifiers, many DLNA/UPnP renderers) take one track at a time. For these Media Scheduler runs
